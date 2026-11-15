@@ -304,6 +304,44 @@ dependencies. Phase 3 checks whether Bun's `PerformanceObserver` can see
 `performance.mark` calls. If it can, the hook can mirror standard marks
 instead of adding a parallel API.
 
+**What OpenTUI and Solid already provide** (checked in @opentui/core 0.5.12
+and solid-js 1.9.12):
+
+- **OpenTUI renderer stats.** `getStats()` returns the JS side's `fps`,
+  `frameTimes`, `averageFrameTime`, `maxFrameTime` and `frameCallbackTime`.
+  `getNativeStats()` returns the Zig side's `nativeRenderTime`,
+  `nativeStdoutWriteTime`, `cellsUpdated` and `averageCellsUpdated`.
+  `cellsUpdated` per key press is a measure of how well the diff renderer
+  avoids repainting, and unlike a timing it barely varies between runs.
+- **OpenTUI events.** `frame` (frame id), and `memory:snapshot` every
+  `memorySnapshotInterval` ms (`heapUsed`, `heapTotal`, `arrayBuffers`). The
+  probe can forward both to the JSONL file.
+- **OpenTUI environment variables, which need no code:**
+  - `OTUI_SHOW_STATS=1` shows the debug overlay at startup. A screen
+    snapshot can read it, which makes it a crude probe with zero
+    integration.
+  - `OTUI_TRACE_FFI=1` times every FFI call and writes a table at exit:
+    count, total, average, p50, p90 and p99 per native symbol.
+  - `OTUI_STDIN_LOG=<file>` records the raw input bytes, which helps
+    diagnose key mapping.
+  - `OTUI_DUMP_CAPTURES=1` dumps the captured stdout and console when the
+    app exits.
+- **Solid DEV hooks.** `DEV.hooks.afterUpdate`, `afterCreateOwner`,
+  `afterCreateSignal` and `afterRegisterGraph`. They exist only in the dev
+  build, which bun loads only when the launcher adds
+  `--conditions=development` next to `--conditions=browser`; without it,
+  `DEV` is undefined (verified). With the hooks the probe can count reactive
+  work per action: update flushes, and owners and signals created. Those
+  counts are deterministic, so a CI budget can fail on them without noise,
+  e.g. "pressing `j` causes at most 1 update flush and creates no owners".
+  The dev build is slower, so counts and timings come from separate runs.
+- **solid-devtools.** `@solid-devtools/logger` (re-runs per computation) is
+  built on the same hooks. Whether it runs without a DOM is not verified.
+- **In-process (phase 4 backend).** `@opentui/core/testing` has
+  `ManualClock` and `TestRecorder`, which give frame counts and frame
+  timestamps under a clock the test controls, so they don't depend on
+  machine speed.
+
 **Is OpenTelemetry useful here?** Yes, but only as an optional adapter, and
 only with instrumentation in the app.
 
