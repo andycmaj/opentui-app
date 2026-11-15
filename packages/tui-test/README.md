@@ -1,0 +1,60 @@
+# @andycmaj/tui-test
+
+Playwright-style end-to-end tests for terminal UIs. Each test starts the real
+app in its own private tmux server (driven through
+[libtmux](https://github.com/libtmux/libtmux-ts)), and assertions wait for the
+screen instead of sleeping. Tests are ordinary `bun test` files.
+
+Design and roadmap: [`docs/tui-test-design.md`](../../docs/tui-test-design.md).
+Needs tmux 3.8 or newer.
+
+```ts
+import { expect } from "bun:test";
+import { defineTui, opentuiApp } from "@andycmaj/tui-test";
+
+const { test } = defineTui({
+  app: opentuiApp({ cwd: `${import.meta.dir}/..` }),
+  size: { cols: 100, rows: 30 },
+});
+
+test("j moves the cursor", async ({ term }) => {
+  await expect(term.getByText("▸ ✓ Wire up the keymap")).toBeVisible();
+  await term.press("j");
+  await expect(term.getByText("▸ ◐ Adopt the theme system")).toBeVisible();
+  await expect(term).toMatchScreenSnapshot({ mask: [/\d+m ago/] });
+});
+```
+
+## API
+
+`defineTui(options)` returns a `test` (with `.only`, `.skip`, `.todo`,
+`.concurrent`, `.if`, `.skipIf`) whose body receives `{ term, app, server }`.
+The default per-test timeout is 30s; assertions default to 5s (`timeout`).
+
+- Apps: `opentuiApp({ cwd, entry?, env?, bunArgs? })`, `commandApp(argv | line, { cwd?, env? })`.
+- Input: `term.press("Control+c" | "ArrowDown" | "j", { times? })`,
+  `term.type(text, { delayMs? })`, `term.paste(text)` (bracketed),
+  `term.resize({ cols, rows })`, `term.exited()`.
+- Locators (lazy, re-run on every capture): `term.getByText(string | RegExp)`,
+  `term.row(n)` (negative from the bottom), `term.region({ top, left, width, height })`,
+  chained (`term.region({ left: 44 }).getByText("x")`), `.nth()`, `.first()`, `.last()`.
+- Matchers (all auto-wait; `.not` waits for the opposite; always `await`):
+  `toContainText`, `toHaveText`, `toBeVisible`, `toHaveCount`,
+  `toMatchScreenSnapshot({ mask?, name? })` (waits for a stable screen, then
+  uses bun's snapshot store, so `-u` works).
+
+## Debugging a failure
+
+A failing test writes `test-results/<file>/<test>/`:
+
+- `screen.txt`: the last screen with row and column rulers.
+- `screen.ansi`: the same with colors; `cat` it.
+- `recording.cast`: the whole run; `asciinema play recording.cast`.
+- `trace.json`: actions, assertions, every distinct screen, every tmux call.
+- `app.log`: the app's stderr. `error.txt`: the failure.
+
+The error message names that directory and shows the last screen.
+
+Environment switches: `TUITEST_TRACE=on|off|retain-on-failure`,
+`TUITEST_KEEP=1` (leave the tmux server up after a failure and print the
+`tmux -S … attach` line), `TUITEST_SLOWMO=<ms>` (pause after each action).

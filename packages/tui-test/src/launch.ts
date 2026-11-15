@@ -1,0 +1,201 @@
+// Start an app under its own private tmux server and tear it all down after.
+//
+// One server per test, on a socket in a fresh temp directory: tests cannot see
+// each other, nothing touches the owner's tmux, and cleanup is one
+// `kill-server`. The app starts only after the control-mode connection is up,
+// so its very first frame is in the recording.
+
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Server, type ConnectedServer } from "libtmux";
+import { Terminal, type Size } from "./terminal";
+import { Trace } from "./trace";
+
+export interface AppSpec {
+  // A shell command line, or an argv that is quoted for you.
+  readonly command: string | readonly string[];
+  readonly cwd?: string;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+export interface LaunchOptions {
+  readonly app: AppSpec;
+  readonly size?: Size;
+  readonly env?: Readonly<Record<string, string>>;
+  // Default timeout for waits and assertions.
+  readonly timeout?: number;
+  readonly slowMo?: number;
+}
+
+// Output that depends on the machine running the test is pinned here.
+// Locale decides character widths; TZ decides rendered times.
+const PINNED_ENV: Readonly<Record<string, string>> = {
+  LANG: "en_US.UTF-8",
+  LC_ALL: "en_US.UTF-8",
+  TZ: "UTC",
+  COLORTERM: "truecolor",
+};
+
+const DIR_PREFIX = "tt-";
+const CLOSE_WAIT_MS = 250;
+
+export function shellQuote(arg: string): string {
+  return /^[\w@%+=:,./-]+$/.test(arg)
+    ? arg
+    : `'${arg.replaceAll("'", `'\\''`)}'`;
+}
+
+function commandLine(command: string | readonly string[]): string {
+  return typeof command === "string"
+    ? command
+    : command.map(shellQuote).join(" ");
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: alive, owned by someone else.
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
+
+let swept = false;
+
+// A test process that crashed left its tmux server running: tmux daemonizes,
+// so `bun test --no-orphans` cannot reach it. The pid in the directory name
+// says whose it was.
+export function sweepStaleServers(dir: string = tmpdir()): number {
+  let killed = 0;
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    const match = /^tt-(\d+)-/.exec(entry);
+    if (!match || pidAlive(Number(match[1]))) continue;
+    const path = join(dir, entry);
+    spawnSync("tmux", ["-S", join(path, "s"), "kill-server"], {
+      stdio: "ignore",
+    });
+    rmSync(path, { recursive: true, force: true });
+    killed++;
+  }
+  return killed;
+}
+
+export class TuiApp implements AsyncDisposable {
+  private closed = false;
+
+  constructor(
+    readonly term: Terminal,
+    readonly server: Server,
+    readonly dir: string,
+    readonly logPath: string,
+    private readonly live: ConnectedServer,
+    private readonly pump: Promise<void>,
+  ) {}
+
+  get trace(): Trace {
+    return this.term.trace;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.server.kill().catch(() => {});
+    // libtmux's close waits for the control client's pipes to report closed,
+    // up to 2x its 2s grace period, and now and then they don't report for
+    // the whole wait even after the server is gone (seen ~1 run in 5). The
+    // client is killed either way; a test should not wait 4s for the event.
+    await Promise.race([
+      this.live.close().catch(() => {}),
+      Bun.sleep(CLOSE_WAIT_MS),
+    ]);
+    await Promise.race([this.pump.catch(() => {}), Bun.sleep(CLOSE_WAIT_MS)]);
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close();
+  }
+}
+
+export async function launch(options: LaunchOptions): Promise<TuiApp> {
+  if (!swept) {
+    swept = true;
+    sweepStaleServers();
+  }
+  const size = options.size ?? { cols: 100, rows: 30 };
+  const trace = new Trace();
+  // Short on purpose: macOS caps a socket path at 104 bytes.
+  const dir = mkdtempSync(join(tmpdir(), `${DIR_PREFIX}${process.pid}-`));
+  const logPath = join(dir, "app.log");
+  const server = new Server({
+    socketPath: join(dir, "s"),
+    configFile: "/dev/null",
+    onInvocation: (report) => trace.tmux(report),
+  });
+
+  let live: ConnectedServer | undefined;
+  try {
+    // A placeholder holds the pane until the observer is attached; the app
+    // replaces it below.
+    const session = await server.newSession({
+      name: "tui",
+      width: size.cols,
+      height: size.rows,
+      shellCommand: "exec sleep 2147483647",
+    });
+    await server.setOption("escape-time", "0");
+    await server.setOption("default-shell", "/bin/sh");
+    await server.cmd("set-option", ["-g", "remain-on-exit", "on"]);
+
+    const window = session.activeWindow;
+    const pane = session.activePane;
+    if (!window || !pane)
+      throw new Error("tmux created a session with no pane");
+
+    const term = new Terminal(
+      server,
+      window,
+      pane,
+      size,
+      trace,
+      options.timeout ?? 5_000,
+      options.slowMo,
+    );
+
+    live = await server.connect({ target: session.id });
+    const events = live.subscribe();
+    const pump = (async () => {
+      for await (const event of events) {
+        if (event.kind === "output" && event.paneId === pane.id)
+          term.notifyOutput(event.data);
+      }
+    })();
+
+    const { app } = options;
+    const env = { ...PINNED_ENV, ...app.env, ...options.env };
+    // Redirect the shell's stderr first so it covers every command in a
+    // compound command line, not just the last one.
+    const line = `exec 2>>${shellQuote(logPath)}; ${commandLine(app.command)}`;
+    await pane.respawn(line, {
+      kill: true,
+      environment: env,
+      ...(app.cwd === undefined ? {} : { startDirectory: app.cwd }),
+    });
+
+    return new TuiApp(term, server, dir, logPath, live, pump);
+  } catch (error) {
+    await live?.close().catch(() => {});
+    await server.kill().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}

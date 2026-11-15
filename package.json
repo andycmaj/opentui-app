@@ -9,15 +9,16 @@
     "apps/*"
   ],
   "scripts": {
-    "typecheck": "tsc -p packages/core/tsconfig.json && tsc -p apps/example/tsconfig.json && bun run --cwd apps/site typecheck",
-    "test": "bun test",
+    "typecheck": "tsc -p packages/core/tsconfig.json && tsc -p packages/tui-test/tsconfig.json && tsc -p apps/example/tsconfig.json && bun run --cwd apps/site typecheck",
+    "test": "bun test --path-ignore-patterns='**/*.e2e.test.ts'",
     "dev:example": "bun run --cwd apps/example dev",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "dev:site": "bun run --cwd apps/site dev",
-    "build:site": "bun run --cwd apps/site build"
+    "build:site": "bun run --cwd apps/site build",
+    "test:e2e": "bun test .e2e.test"
   },
   "devDependencies": {
     "@types/bun": "latest",

@@ -1,0 +1,31 @@
+{
+  "name": "@andycmaj/tui-test",
+  "version": "0.1.0",
+  "description": "Playwright-style end-to-end tests for terminal UIs, on tmux (libtmux) and bun test",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/andycmaj/opentui-app.git",
+    "directory": "packages/tui-test"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "files": [
+    "src",
+    "!src/**/*.test.ts"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "libtmux": "0.1.2"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}

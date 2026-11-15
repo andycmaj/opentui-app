@@ -1,0 +1,67 @@
+// The example app driven in a real terminal: keys in, screens asserted.
+
+import { expect } from "bun:test";
+import { defineTui, opentuiApp } from "@andycmaj/tui-test";
+
+const { test } = defineTui({
+  app: opentuiApp({ cwd: `${import.meta.dir}/..` }),
+  size: { cols: 100, rows: 30 },
+});
+
+test("first screen", async ({ term }) => {
+  await expect(term.getByText("Tasks")).toBeVisible();
+  await expect(term.row(-1)).toContainText("? help");
+  await expect(term).toMatchScreenSnapshot();
+});
+
+test("j moves the cursor and the detail pane follows", async ({ term }) => {
+  await expect(term.getByText("▸ ✓ Wire up the keymap")).toBeVisible();
+
+  await term.press("j");
+  await expect(term.getByText("▸ ◐ Adopt the theme system")).toBeVisible();
+  // The detail pane sits right of the list and titles the selected task.
+  await expect(term.region({ left: 44, height: 3 })).toContainText(
+    "Adopt the theme system",
+  );
+
+  await term.press("k");
+  await expect(term.getByText("▸ ✓ Wire up the keymap")).toBeVisible();
+});
+
+test("? opens keyboard help and Escape closes it", async ({ term }) => {
+  await expect(term).toContainText("Tasks");
+  await term.press("?");
+  await expect(term.getByText("Keyboard Shortcuts")).toBeVisible();
+  await expect(term).toContainText(/q\/\^c\s+quit/);
+
+  await term.press("Escape");
+  await expect(term.getByText("Keyboard Shortcuts")).not.toBeVisible();
+});
+
+test("the palette filters commands and runs one", async ({ term }) => {
+  await expect(term).toContainText("Tasks");
+  await term.press(":");
+  await expect(term.getByText("Cycle theme (current: default)")).toBeVisible();
+
+  await term.type("cycle");
+  await expect(term.getByText(/^\s+Open: /)).toHaveCount(0);
+  await term.press("Enter");
+  await expect(term.getByText("Commands")).not.toBeVisible();
+
+  // THEME_NAMES order: default -> terminal -> mono -> tokyo-night.
+  await term.press(":");
+  await expect(term.getByText("Cycle theme (current: terminal)")).toBeVisible();
+});
+
+test("a narrow terminal keeps the footer", async ({ term }) => {
+  await expect(term).toContainText("Tasks");
+  await term.resize({ cols: 60, rows: 20 });
+  await expect(term.row(-1)).toContainText("? help");
+  await expect(term.getByText("Wire up the keymap").first()).toBeVisible();
+});
+
+test("q quits cleanly", async ({ term }) => {
+  await expect(term).toContainText("Tasks");
+  await term.press("q");
+  expect(await term.exited()).toEqual({ exitCode: 0, signalCode: null });
+});

@@ -1,0 +1,8 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`snapshots a stable, masked screen 1`] = `
+"built ████ ago
+┌──┐
+└──┘
+"
+`;
