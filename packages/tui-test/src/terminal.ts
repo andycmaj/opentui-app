@@ -6,6 +6,7 @@
 // covers anything the event stream misses.
 
 import type { Pane, Server, Window } from "libtmux";
+import type { StyleSpec } from "./ansi";
 import { toTmuxKey } from "./keys";
 import { Locator, type RegionSpec } from "./locator";
 import { Screen, type TextPattern } from "./screen";
@@ -25,6 +26,19 @@ export interface WaitResult<T> {
   readonly screen: Screen;
   readonly timedOut: boolean;
   readonly captures: number;
+}
+
+export interface PollResult<S, T> {
+  readonly value: T | undefined;
+  readonly state: S;
+  readonly timedOut: boolean;
+  readonly captures: number;
+}
+
+export interface Cursor {
+  readonly row: number;
+  readonly col: number;
+  readonly visible: boolean;
 }
 
 export interface TypeOptions {
@@ -49,7 +63,7 @@ export class Terminal {
   private version = 0;
   private lastOutputAt = performance.now();
   private wakers: (() => void)[] = [];
-  private lastCaptureAt = 0;
+  private lastReadAt = 0;
   private _size: Size;
   private readonly root: Locator;
 
@@ -94,17 +108,26 @@ export class Terminal {
 
   // ---- reading -----------------------------------------------------------
 
+  // One capture with escapes gives the text and its styles together.
   async screen(): Promise<Screen> {
-    const lines = await this.pane.capture();
-    this.lastCaptureAt = performance.now();
-    const screen = new Screen(
+    const lines = await this.pane.capture({ escapeSequences: true });
+    const screen = Screen.fromAnsi(
       lines,
       this._size.cols,
       this._size.rows,
-      this.lastCaptureAt,
+      performance.now(),
     );
     this.trace.screen(screen.lines);
     return screen;
+  }
+
+  // Where the app left the terminal cursor, and whether it is shown.
+  async cursor(): Promise<Cursor> {
+    const [line = ""] = await this.pane.displayMessage(
+      "#{cursor_x} #{cursor_y} #{cursor_flag}",
+    );
+    const [col = 0, row = 0, flag = 0] = line.split(" ").map(Number);
+    return { row, col, visible: flag === 1 };
   }
 
   // The screen with its SGR escapes, for failure artifacts: `cat` shows the
@@ -118,22 +141,34 @@ export class Terminal {
     evaluate: (screen: Screen) => T | undefined,
     options: WaitOptions = {},
   ): Promise<WaitResult<T>> {
+    const result = await this.poll(() => this.screen(), evaluate, options);
+    return { ...result, screen: result.state };
+  }
+
+  // Read some state of the pane until `evaluate` accepts it, waking on each
+  // write the app makes instead of on a timer.
+  async poll<S, T>(
+    read: () => Promise<S>,
+    evaluate: (state: S) => T | undefined,
+    options: WaitOptions = {},
+  ): Promise<PollResult<S, T>> {
     const timeout = options.timeout ?? this.defaultTimeout;
     const deadline = performance.now() + timeout;
     let captures = 0;
     for (;;) {
-      const sinceLast = performance.now() - this.lastCaptureAt;
+      const sinceLast = performance.now() - this.lastReadAt;
       if (sinceLast < MIN_CAPTURE_INTERVAL_MS)
         await Bun.sleep(MIN_CAPTURE_INTERVAL_MS - sinceLast);
       const seen = this.version;
-      const screen = await this.screen();
+      const state = await read();
+      this.lastReadAt = performance.now();
       captures++;
-      const value = evaluate(screen);
+      const value = evaluate(state);
       if (value !== undefined)
-        return { value, screen, timedOut: false, captures };
+        return { value, state, timedOut: false, captures };
       const remaining = deadline - performance.now();
       if (remaining <= 0)
-        return { value: undefined, screen, timedOut: true, captures };
+        return { value: undefined, state, timedOut: true, captures };
       await this.changedSince(seen, Math.min(FALLBACK_POLL_MS, remaining));
     }
   }
@@ -177,6 +212,10 @@ export class Terminal {
 
   getByText(pattern: TextPattern): Locator {
     return this.root.getByText(pattern);
+  }
+
+  getByStyle(spec: StyleSpec): Locator {
+    return this.root.getByStyle(spec);
   }
 
   region(spec: RegionSpec): Locator {

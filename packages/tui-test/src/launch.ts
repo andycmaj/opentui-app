@@ -27,6 +27,9 @@ export interface LaunchOptions {
   // Default timeout for waits and assertions.
   readonly timeout?: number;
   readonly slowMo?: number;
+  // Open a view of the test's terminal: a split next to the current
+  // tmux pane when running inside tmux, otherwise an attach command on stderr.
+  readonly headed?: boolean;
 }
 
 // Output that depends on the machine running the test is pinned here.
@@ -87,6 +90,40 @@ export function sweepStaleServers(dir: string = tmpdir()): number {
     killed++;
   }
   return killed;
+}
+
+// A second client on the test's server, so a person can watch. It exits,
+// and its split closes, when the test kills the server.
+//
+// Not read-only: with a read-only client attached, tmux 3.8 refuses
+// `send-keys` from the command line ("client is read-only"), which is how
+// the test types. `ignore-size` keeps the viewer from resizing the app. Keys
+// typed into the viewer reach the app, which helps with TUITEST_KEEP.
+export function openViewer(socketPath: string): void {
+  const attach = [
+    "env",
+    "-u",
+    "TMUX",
+    "tmux",
+    "-S",
+    socketPath,
+    "attach",
+    "-f",
+    "ignore-size",
+    "-t",
+    "tui",
+  ];
+  const line = attach.map(shellQuote).join(" ");
+  const here = process.env.TMUX_PANE;
+  if (process.env.TMUX !== undefined && here !== undefined) {
+    const split = spawnSync(
+      "tmux",
+      ["split-window", "-h", "-d", "-t", here, line],
+      { stdio: "ignore" },
+    );
+    if (split.status === 0) return;
+  }
+  console.error(`tui-test: watch this test with: ${line}`);
 }
 
 export class TuiApp implements AsyncDisposable {
@@ -155,6 +192,9 @@ export async function launch(options: LaunchOptions): Promise<TuiApp> {
     await server.setOption("escape-time", "0");
     await server.setOption("default-shell", "/bin/sh");
     await server.cmd("set-option", ["-g", "remain-on-exit", "on"]);
+    // The size is the test's, not a client's: a headed viewer or the
+    // control-mode observer attaching must never resize the app.
+    await server.cmd("set-option", ["-g", "window-size", "manual"]);
 
     const window = session.activeWindow;
     const pane = session.activePane;
@@ -170,6 +210,8 @@ export async function launch(options: LaunchOptions): Promise<TuiApp> {
       options.timeout ?? 5_000,
       options.slowMo,
     );
+
+    if (options.headed === true) openViewer(join(dir, "s"));
 
     live = await server.connect({ target: session.id });
     const events = live.subscribe();

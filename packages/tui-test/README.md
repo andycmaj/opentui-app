@@ -36,12 +36,18 @@ The default per-test timeout is 30s; assertions default to 5s (`timeout`).
   `term.type(text, { delayMs? })`, `term.paste(text)` (bracketed),
   `term.resize({ cols, rows })`, `term.exited()`.
 - Locators (lazy, re-run on every capture): `term.getByText(string | RegExp)`,
+  `term.getByStyle({ fg?, bg?, bold?, inverse?, ... })` (runs of adjacent
+  cells in that style; colors are `"#rrggbb"`, a palette index, or `"default"`),
   `term.row(n)` (negative from the bottom), `term.region({ top, left, width, height })`,
   chained (`term.region({ left: 44 }).getByText("x")`), `.nth()`, `.first()`, `.last()`.
 - Matchers (all auto-wait; `.not` waits for the opposite; always `await`):
   `toContainText`, `toHaveText`, `toBeVisible`, `toHaveCount`,
-  `toMatchScreenSnapshot({ mask?, name? })` (waits for a stable screen, then
-  uses bun's snapshot store, so `-u` works).
+  `toHaveStyle(spec)` (every cell of every match), `toHaveCursorAt({ row, col, visible? })`
+  (on `term`), `toMatchScreenSnapshot({ mask?, name?, styles? })` (waits for a
+  stable screen, then uses bun's snapshot store, so `-u` works; `styles: true`
+  adds each row's styled runs, so a lost highlight fails too).
+- Reading directly: `term.screen()` (text and styles from one capture),
+  `term.cursor()`, `term.waitFor(screen => value | undefined)`.
 
 ## Debugging a failure
 
@@ -55,6 +61,9 @@ A failing test writes `test-results/<file>/<test>/`:
 
 The error message names that directory and shows the last screen.
 
-Environment switches: `TUITEST_TRACE=on|off|retain-on-failure`,
+Environment switches: `TUITEST_HEADED=1` (watch each test in a split next
+to your tmux pane, slowed to 300ms per action; outside tmux it prints the
+attach command; keys typed there reach the app),
+`TUITEST_TRACE=on|off|retain-on-failure`,
 `TUITEST_KEEP=1` (leave the tmux server up after a failure and print the
 `tmux -S … attach` line), `TUITEST_SLOWMO=<ms>` (pause after each action).

@@ -6,3 +6,13 @@ exports[`snapshots a stable, masked screen 1`] = `
 └──┘
 "
 `;
+
+exports[`styles and cursor a snapshot can include the style layer 1`] = `
+"ERR ok
+ sel
+peach
+--- styles ---
+0: 0-2 fg=1 bold
+1: 0-4 inverse
+2: 0-4 fg=#fab283"
+`;

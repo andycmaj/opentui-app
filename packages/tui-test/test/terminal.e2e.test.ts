@@ -77,6 +77,39 @@ describe("snapshots", () => {
   });
 });
 
+describe("styles and cursor", () => {
+  const { test } = defineTui({
+    app: sh(
+      String.raw`printf '\033[1;31mERR\033[0m ok\n\033[7m sel \033[0m\n\033[38;2;250;178;131mpeach\033[0m\n> '; IFS= read -r l; printf '\033[?25l'; exec sleep 30`,
+    ),
+    size: { cols: 30, rows: 6 },
+  });
+
+  test("getByStyle finds highlighted runs; toHaveStyle checks every cell", async ({
+    term,
+  }) => {
+    await expect(term.getByStyle({ inverse: true })).toHaveText("sel");
+    await expect(term.getByText("ERR")).toHaveStyle({ fg: 1, bold: true });
+    await expect(term.getByText("ok")).not.toHaveStyle({ bold: true });
+    await expect(term.getByText("peach")).toHaveStyle({ fg: "#FAB283" });
+  });
+
+  test("the cursor follows input and can be hidden", async ({ term }) => {
+    await expect(term).toHaveCursorAt({ row: 3, col: 2, visible: true });
+    await term.type("hi");
+    await expect(term).toHaveCursorAt({ row: 3, col: 4 });
+    await term.press("Enter");
+    await expect(term).toHaveCursorAt({ row: 4, col: 0, visible: false });
+  });
+
+  test("a snapshot can include the style layer", async ({ term }) => {
+    await expect(term).toContainText(">");
+    await expect(term.region({ height: 3 })).toMatchScreenSnapshot({
+      styles: true,
+    });
+  });
+});
+
 describe("failure artifacts", () => {
   const { test } = defineTui({ app: sh("exec sleep 30") });
 

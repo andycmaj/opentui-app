@@ -4,6 +4,16 @@
 // most emoji) takes two cells and one or two UTF-16 code units, so slicing a
 // line by column has to walk graphemes and measure each one.
 
+import {
+  DEFAULT_STYLE,
+  describeStyle,
+  parseStyledLines,
+  styleMatches,
+  type Cell as StyledCell,
+  type Style,
+  type StyleSpec,
+} from "./ansi";
+
 export interface Rect {
   readonly top: number;
   readonly left: number;
@@ -69,20 +79,148 @@ export function matchesPattern(text: string, pattern: TextPattern): boolean {
   return new RegExp(pattern.source, pattern.flags.replace("g", "")).test(text);
 }
 
+export interface StyleRun extends TextMatch {
+  readonly style: Style;
+}
+
 export class Screen {
   readonly lines: readonly string[];
+  // Present when the screen was read with its escapes (`Screen.fromAnsi`).
+  readonly cells: readonly (readonly StyledCell[])[] | undefined;
+  private readonly raw: readonly string[] | undefined;
 
   constructor(
     lines: readonly string[],
     readonly cols: number,
     readonly rows: number,
     readonly takenAt: number = performance.now(),
+    styled?: {
+      readonly cells: readonly (readonly StyledCell[])[];
+      readonly raw: readonly string[];
+    },
   ) {
     // tmux trims trailing blanks and may return fewer rows than the pane has;
     // normalize so row indexes always mean screen rows.
     const normalized = lines.slice(0, rows).map((line) => line.trimEnd());
     while (normalized.length < rows) normalized.push("");
     this.lines = normalized;
+    this.cells = styled?.cells.slice(0, rows);
+    this.raw = styled?.raw;
+  }
+
+  // One `capture-pane -e` gives both the text and its styles.
+  static fromAnsi(
+    ansiLines: readonly string[],
+    cols: number,
+    rows: number,
+    takenAt: number = performance.now(),
+  ): Screen {
+    const cells = parseStyledLines(ansiLines);
+    const lines = cells.map((row) => row.map((c) => c.grapheme).join(""));
+    return new Screen(lines, cols, rows, takenAt, { cells, raw: ansiLines });
+  }
+
+  get hasStyles(): boolean {
+    return this.cells !== undefined;
+  }
+
+  private requireCells(): readonly (readonly StyledCell[])[] {
+    if (this.cells === undefined) {
+      throw new Error(
+        "this screen was read without styles; use Screen.fromAnsi",
+      );
+    }
+    return this.cells;
+  }
+
+  styleAt(row: number, col: number): Style {
+    const cell = this.requireCells()[row]?.find(
+      (c) => col >= c.col && col < c.col + Math.max(c.width, 1),
+    );
+    return cell?.style ?? DEFAULT_STYLE;
+  }
+
+  // Cells wholly inside `rect`, row by row.
+  cellsIn(rect: Rect): StyledCell[][] {
+    const rows = this.requireCells();
+    const out: StyledCell[][] = [];
+    for (let row = rect.top; row < rect.top + rect.height; row++) {
+      out.push(
+        (rows[row] ?? []).filter(
+          (c) =>
+            c.col >= rect.left &&
+            c.col + Math.max(c.width, 1) <= rect.left + rect.width,
+        ),
+      );
+    }
+    return out;
+  }
+
+  // Maximal runs of adjacent cells, one row at a time, whose style matches.
+  findStyle(spec: StyleSpec, rect: Rect = this.full): StyleRun[] {
+    const runs: StyleRun[] = [];
+    this.cellsIn(rect).forEach((cells, i) => {
+      const row = rect.top + i;
+      let current: StyledCell[] = [];
+      const flush = (): void => {
+        const first = current[0];
+        const last = current.at(-1);
+        if (first && last) {
+          runs.push({
+            top: row,
+            left: first.col,
+            width: last.col + Math.max(last.width, 1) - first.col,
+            height: 1,
+            text: current.map((c) => c.grapheme).join(""),
+            style: first.style,
+          });
+        }
+        current = [];
+      };
+      for (const cell of cells) {
+        const prev = current.at(-1);
+        const adjacent =
+          prev === undefined || prev.col + Math.max(prev.width, 1) === cell.col;
+        if (styleMatches(cell.style, spec) && adjacent) current.push(cell);
+        else {
+          flush();
+          if (styleMatches(cell.style, spec)) current.push(cell);
+        }
+      }
+      flush();
+    });
+    return runs;
+  }
+
+  // Each row's runs of non-plain style, for snapshots that should catch a
+  // lost highlight as well as changed text. Rows with no styling are left out.
+  styleLayer(rect: Rect = this.full): string {
+    const out: string[] = [];
+    this.cellsIn(rect).forEach((cells, i) => {
+      const runs: string[] = [];
+      let start: StyledCell | undefined;
+      let end: StyledCell | undefined;
+      let label = "";
+      const flush = (): void => {
+        if (start && end && label !== "plain") {
+          const from = start.col - rect.left;
+          const to = end.col + Math.max(end.width, 1) - 1 - rect.left;
+          runs.push(`${from}-${to} ${label}`);
+        }
+      };
+      for (const cell of cells) {
+        const next = describeStyle(cell.style);
+        if (next !== label || start === undefined) {
+          flush();
+          start = cell;
+          label = next;
+        }
+        end = cell;
+      }
+      flush();
+      if (runs.length > 0) out.push(`${rect.top + i}: ${runs.join(" | ")}`);
+    });
+    return out.join("\n");
   }
 
   get full(): Rect {
@@ -140,11 +278,12 @@ export class Screen {
   }
 
   equals(other: Screen): boolean {
-    return (
-      this.cols === other.cols &&
-      this.rows === other.rows &&
-      this.lines.every((line, i) => line === other.lines[i])
-    );
+    const same = (a: readonly string[], b: readonly string[]): boolean =>
+      a.length === b.length && a.every((line, i) => line === b[i]);
+    if (this.cols !== other.cols || this.rows !== other.rows) return false;
+    if (this.raw !== undefined && other.raw !== undefined)
+      return same(this.raw, other.raw);
+    return same(this.lines, other.lines);
   }
 
   // The screen framed with row numbers and a column ruler, for error messages

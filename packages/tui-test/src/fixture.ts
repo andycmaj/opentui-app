@@ -18,6 +18,8 @@ import { launch, type LaunchOptions, type TuiApp } from "./launch";
 import { installMatchers } from "./matchers";
 import type { Terminal } from "./terminal";
 
+const HEADED_SLOWMO_MS = 300;
+
 export interface TuiFixtures {
   readonly term: Terminal;
   readonly app: TuiApp;
@@ -137,9 +139,17 @@ export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
     return async () => {
       const attempt = attempts.get(name) ?? 0;
       attempts.set(name, attempt + 1);
-      const slowMo = Number(process.env.TUITEST_SLOWMO ?? "") || options.slowMo;
+      const headed =
+        process.env.TUITEST_HEADED === "1" || options.headed === true;
+      // Watching a test that runs at full speed shows nothing but the end;
+      // headed runs slow down unless told otherwise.
+      const slowMo =
+        Number(process.env.TUITEST_SLOWMO ?? "") ||
+        options.slowMo ||
+        (headed ? HEADED_SLOWMO_MS : undefined);
       const app = await launch({
         ...options,
+        headed,
         ...(slowMo === undefined ? {} : { slowMo }),
       });
       let failure: unknown;

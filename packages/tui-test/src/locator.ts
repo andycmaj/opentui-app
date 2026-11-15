@@ -2,6 +2,7 @@
 // query, not a result, and runs it again against each fresh capture. That is
 // what lets an auto-waiting assertion retry until the screen catches up.
 
+import { describeSpec, type StyleSpec } from "./ansi";
 import {
   describePattern,
   type Rect,
@@ -76,6 +77,14 @@ export class Locator {
   getByText(pattern: TextPattern): Locator {
     return this.child(`getByText(${describePattern(pattern)})`, (screen) =>
       this.query(screen).flatMap((area) => screen.findText(pattern, area)),
+    );
+  }
+
+  // Runs of adjacent cells drawn in a style, e.g. the highlighted row:
+  // `getByStyle({ bg: "#fab283" })`. Unset fields match anything.
+  getByStyle(spec: StyleSpec): Locator {
+    return this.child(`getByStyle(${describeSpec(spec)})`, (screen) =>
+      this.query(screen).flatMap((area) => screen.findStyle(spec, area)),
     );
   }
 

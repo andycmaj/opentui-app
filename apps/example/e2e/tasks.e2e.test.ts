@@ -28,6 +28,29 @@ test("j moves the cursor and the detail pane follows", async ({ term }) => {
   await expect(term.getByText("▸ ✓ Wire up the keymap")).toBeVisible();
 });
 
+test("the selection is a highlight, not just the ▸ marker", async ({
+  term,
+}) => {
+  // The default theme's accent; the focused list paints the selected row in it.
+  const selected = term.getByStyle({ bg: "#fab283" });
+  await expect(selected).toContainText("Wire up the keymap");
+
+  await term.press("j");
+  await expect(selected).toContainText("Adopt the theme system");
+  await expect(selected).not.toContainText("Wire up the keymap");
+  await expect(term.getByText("▸ ◐ Adopt the theme system")).toHaveStyle({
+    bg: "#fab283",
+  });
+});
+
+test("the palette input takes the cursor", async ({ term }) => {
+  await expect(term).toContainText("Tasks");
+  await term.press(":");
+  await expect(term).toHaveCursorAt({ row: 5, col: 4, visible: true });
+  await term.type("cyc");
+  await expect(term).toHaveCursorAt({ row: 5, col: 7 });
+});
+
 test("? opens keyboard help and Escape closes it", async ({ term }) => {
   await expect(term).toContainText("Tasks");
   await term.press("?");
