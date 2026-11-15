@@ -6,7 +6,7 @@
 // so its very first frame is in the recording.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Server, type ConnectedServer } from "libtmux";
@@ -18,12 +18,16 @@ export interface AppSpec {
   readonly command: string | readonly string[];
   readonly cwd?: string;
   readonly env?: Readonly<Record<string, string>>;
+  // Variables to remove from what the app inherits from the test process,
+  // e.g. ones that point a real app at real data.
+  readonly unsetEnv?: readonly string[];
 }
 
 export interface LaunchOptions {
   readonly app: AppSpec;
   readonly size?: Size;
   readonly env?: Readonly<Record<string, string>>;
+  readonly unsetEnv?: readonly string[];
   // Default timeout for waits and assertions.
   readonly timeout?: number;
   readonly slowMo?: number;
@@ -56,6 +60,43 @@ function commandLine(command: string | readonly string[]): string {
     : command.map(shellQuote).join(" ");
 }
 
+// The app gets its own TMUX_TMPDIR, so a tmux server it starts on a named
+// socket (`tmux -L name`) is private to the test instead of shared machine-wide.
+// Those servers are killed with the test's own.
+const NESTED_TMUX_DIR = "t";
+
+export function killNestedServers(dir: string): void {
+  const root = join(dir, NESTED_TMUX_DIR);
+  let uidDirs: string[];
+  try {
+    uidDirs = readdirSync(root).filter((d) => d.startsWith("tmux-"));
+  } catch {
+    return;
+  }
+  for (const uidDir of uidDirs) {
+    let sockets: string[] = [];
+    try {
+      sockets = readdirSync(join(root, uidDir));
+    } catch {
+      continue;
+    }
+    for (const socket of sockets) {
+      spawnSync("tmux", ["-S", join(root, uidDir, socket), "kill-server"], {
+        stdio: "ignore",
+      });
+    }
+  }
+}
+
+function unsetPrefix(names: readonly string[]): string {
+  for (const name of names) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      throw new TypeError(`unsetEnv: "${name}" is not a variable name`);
+    }
+  }
+  return names.length === 0 ? "" : `unset ${names.join(" ")}; `;
+}
+
 function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -86,6 +127,7 @@ export function sweepStaleServers(dir: string = tmpdir()): number {
     spawnSync("tmux", ["-S", join(path, "s"), "kill-server"], {
       stdio: "ignore",
     });
+    killNestedServers(path);
     rmSync(path, { recursive: true, force: true });
     killed++;
   }
@@ -155,6 +197,7 @@ export class TuiApp implements AsyncDisposable {
       Bun.sleep(CLOSE_WAIT_MS),
     ]);
     await Promise.race([this.pump.catch(() => {}), Bun.sleep(CLOSE_WAIT_MS)]);
+    killNestedServers(this.dir);
     rmSync(this.dir, { recursive: true, force: true });
   }
 
@@ -223,10 +266,21 @@ export async function launch(options: LaunchOptions): Promise<TuiApp> {
     })();
 
     const { app } = options;
-    const env = { ...PINNED_ENV, ...app.env, ...options.env };
+    const nestedTmux = join(dir, NESTED_TMUX_DIR);
+    mkdirSync(nestedTmux);
+    const env = {
+      ...PINNED_ENV,
+      TMUX_TMPDIR: nestedTmux,
+      ...app.env,
+      ...options.env,
+    };
+    const unset = unsetPrefix([
+      ...(app.unsetEnv ?? []),
+      ...(options.unsetEnv ?? []),
+    ]);
     // Redirect the shell's stderr first so it covers every command in a
     // compound command line, not just the last one.
-    const line = `exec 2>>${shellQuote(logPath)}; ${commandLine(app.command)}`;
+    const line = `exec 2>>${shellQuote(logPath)}; ${unset}${commandLine(app.command)}`;
     await pane.respawn(line, {
       kill: true,
       environment: env,
@@ -235,8 +289,9 @@ export async function launch(options: LaunchOptions): Promise<TuiApp> {
 
     return new TuiApp(term, server, dir, logPath, live, pump);
   } catch (error) {
-    await live?.close().catch(() => {});
     await server.kill().catch(() => {});
+    await live?.close().catch(() => {});
+    killNestedServers(dir);
     rmSync(dir, { recursive: true, force: true });
     throw error;
   }

@@ -31,7 +31,11 @@ test("j moves the cursor", async ({ term }) => {
 `.concurrent`, `.if`, `.skipIf`) whose body receives `{ term, app, server }`.
 The default per-test timeout is 30s; assertions default to 5s (`timeout`).
 
-- Apps: `opentuiApp({ cwd, entry?, env?, bunArgs? })`, `commandApp(argv | line, { cwd?, env? })`.
+- Apps: `opentuiApp({ cwd, entry?, env?, unsetEnv?, bunArgs? })`, `commandApp(argv | line, { cwd?, env?, unsetEnv? })`.
+  The app inherits the test process's environment; `unsetEnv` removes
+  variables that would point it at real data. It also gets a private
+  `TMUX_TMPDIR`, so a tmux server it starts (even `tmux -L name`) belongs to
+  the test and is killed with it.
 - Input: `term.press("Control+c" | "ArrowDown" | "j", { times? })`,
   `term.type(text, { delayMs? })`, `term.paste(text)` (bracketed),
   `term.resize({ cols, rows })`, `term.exited()`.

@@ -1,16 +1,26 @@
 // The framework against real tmux, with small shell programs as the app.
 
-import { describe, expect } from "bun:test";
+import { describe, expect, test as plainTest } from "bun:test";
 import {
   existsSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commandApp, defineTui } from "../src";
+import { commandApp, defineTui, launch } from "../src";
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const sh = (script: string) => commandApp(["sh", "-c", script]);
 
@@ -107,6 +117,57 @@ describe("styles and cursor", () => {
     await expect(term.region({ height: 3 })).toMatchScreenSnapshot({
       styles: true,
     });
+  });
+});
+
+describe("the app's environment", () => {
+  plainTest(
+    "a tmux server the app starts is private to the test and dies with it",
+    async () => {
+      const app = await launch({
+        app: sh(
+          `tmux -L nested -f /dev/null new-session -d -s x 'sleep 300'; tmux -L nested display -p 'nested=#{socket_path} #{pid}'; exec sleep 30`,
+        ),
+        size: { cols: 120, rows: 5 },
+      });
+      let pid = 0;
+      try {
+        const found = await app.term.waitFor(
+          (s) => s.findText(/nested=\S+ \d+/)[0],
+        );
+        const [path = "", pidText = "0"] = (found.value?.text ?? "")
+          .slice("nested=".length)
+          .split(" ");
+        pid = Number(pidText);
+        // tmux reports the real path (/private/var on macOS).
+        expect(path.startsWith(realpathSync(app.dir))).toBe(true);
+        expect(isAlive(pid)).toBe(true);
+      } finally {
+        await app.close();
+      }
+      expect(isAlive(pid)).toBe(false);
+    },
+  );
+
+  plainTest("unsetEnv removes what the app would inherit", async () => {
+    process.env.TUITEST_INHERITED = "leaked";
+    try {
+      const app = await launch({
+        app: commandApp(
+          ["sh", "-c", 'echo "kept=${TUITEST_INHERITED:-gone}"; exec sleep 30'],
+          {
+            unsetEnv: ["TUITEST_INHERITED"],
+          },
+        ),
+      });
+      try {
+        await expect(app.term).toContainText("kept=gone");
+      } finally {
+        await app.close();
+      }
+    } finally {
+      delete process.env.TUITEST_INHERITED;
+    }
   });
 });
 

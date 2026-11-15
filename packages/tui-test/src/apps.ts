@@ -8,6 +8,7 @@ export interface OpentuiAppOptions {
   readonly cwd: string;
   readonly entry?: string;
   readonly env?: Readonly<Record<string, string>>;
+  readonly unsetEnv?: readonly string[];
   // Extra bun flags, e.g. ["--conditions=development"] for Solid's dev build.
   readonly bunArgs?: readonly string[];
 }
@@ -27,6 +28,7 @@ export function opentuiApp(options: OpentuiAppOptions): AppSpec {
     ],
     cwd: resolve(options.cwd),
     ...(options.env === undefined ? {} : { env: options.env }),
+    ...(options.unsetEnv === undefined ? {} : { unsetEnv: options.unsetEnv }),
   };
 }
 
@@ -35,6 +37,7 @@ export function commandApp(
   options: {
     readonly cwd?: string;
     readonly env?: Readonly<Record<string, string>>;
+    readonly unsetEnv?: readonly string[];
   } = {},
 ): AppSpec {
   return { command, ...options };
