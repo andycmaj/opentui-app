@@ -127,6 +127,26 @@ export function App() {
 }
 ```
 
+## Toasts
+
+`showToast(message, duration?, variant?)` raises a toast. An `info` toast
+passes after its duration (2s by default). An `error` toast ignores the
+duration and stays until Esc dismisses it: errors stack, the newest shows with
+how many wait under it, and the same message again counts (`×2`) instead of
+stacking. While an error is up, `<Toast />` holds a `toast` keymap layer above
+every pane and modal, so that Esc dismisses the error and does nothing else.
+
+```ts
+const { showToast, dismissError } = useToast();
+showToast("Saved");
+showToast("Could not reach the server", 0, "error");
+```
+
+The default binding is `toastBindings` (Esc); add `toast: toastBindings` to
+your keymap to list it in help, or your own entry to rebind it. A pane with
+`useKeyPassthrough` runs ahead of every layer and still gets Esc there; pass
+`<Toast dismissHint="ctrl+] then esc dismiss" />` to say what to press first.
+
 ## Panes and handlers
 
 Give each pane a name with `<Pane name>` and register its handlers with

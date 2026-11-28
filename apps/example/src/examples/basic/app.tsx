@@ -111,6 +111,8 @@ function AppContent(props: AppContentProps) {
       [Commands.SIDEBAR_TOGGLE]: toggleSidebar,
       [Commands.REFRESH]: refresh,
       [Commands.THEME_CYCLE]: doCycleTheme,
+      [Commands.ERROR_RAISE]: () =>
+        showToast("Could not reach the server", 2000, "error"),
     },
     { target: () => layout },
   );
@@ -193,8 +195,13 @@ function AppContent(props: AppContentProps) {
       <Show when={activeModal() === "help"}>
         <KeyboardHelp
           onClose={closeModal}
-          scopeLabels={{ app: "Global", list: "Task List", detail: "Detail" }}
-          scopeOrder={["app", "list", "detail"]}
+          scopeLabels={{
+            app: "Global",
+            list: "Task List",
+            detail: "Detail",
+            toast: "An error toast (while one is up)",
+          }}
+          scopeOrder={["app", "list", "detail", "toast"]}
           width={66}
           padding={{ y: 1 }}
           sectionPadding={{ x: 4, y: 1 }}

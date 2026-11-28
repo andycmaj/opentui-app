@@ -70,6 +70,9 @@ const SEED: Task[] = [
       "",
       "Press `r` to refresh — a toast confirms it. Open a task with `Enter`",
       "to move focus to the detail pane.",
+      "",
+      "Press `e` to raise an error toast. Errors stay until `Esc` dismisses",
+      "them, newest first; press `e` again to see it count.",
     ].join("\n"),
   },
 ];
