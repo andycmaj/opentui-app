@@ -6,7 +6,8 @@
 import type { Renderable } from "@opentui/core";
 import { BaseCommands, type Command } from "./commands";
 import type { BindingSpec, KeyGroups, KeymapTable, Scope } from "./keymap";
-import { asHelpQuery, type AppKeymap } from "./keymap-context";
+import type { AppKeymap } from "./keymap-context";
+import { asHelpQuery } from "./help-query";
 import { keyStrokes } from "./key-spelling";
 
 export interface KeyStroke {
