@@ -1,0 +1,66 @@
+name: CI
+
+# The checks release.yml gates on, plus the site's build, on every pull
+# request, so a change that breaks the site fails here instead of on main.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run format:check
+      - run: bun test
+
+  # site.yml's build without recording demos or deploying.
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      # Apps are cloned next to this repo, where the site scripts look for
+      # them, so this repo gets its own directory.
+      - uses: actions/checkout@v5
+        with:
+          path: opentui-app
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: opentui-app/.bun-version
+
+      - name: Install
+        working-directory: opentui-app
+        run: bun install --frozen-lockfile
+
+      - name: Check out apps at their latest release
+        working-directory: opentui-app/apps/site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun run scripts/checkout-apps.ts
+
+      # An app that fails only warns, but the script itself failing to load
+      # (core reaching JSX without the Solid preload) fails the run.
+      - name: Extract keybindings
+        working-directory: opentui-app/apps/site
+        run: bun run keymaps --warn-only
+
+      - name: Build
+        working-directory: opentui-app/apps/site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun run build
