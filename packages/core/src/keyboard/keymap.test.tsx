@@ -150,7 +150,8 @@ function Shell(props: { harness: (h: Harness) => void; ctx: () => Ctx }) {
           onClose={focus.closeModal}
           bindings={[
             ...modalNavBindings,
-            { key: "space", cmd: "modal.toggle", desc: "toggle" },
+            // On while the filter input has focus: the handler decides.
+            { key: "space", cmd: "modal.toggle", desc: "toggle", typing: true },
           ]}
           commands={{
             [ModalCommands.MODAL_SELECT]: () => log.push("modal:select"),

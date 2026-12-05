@@ -5,6 +5,7 @@
 import type { Accessor } from "solid-js";
 import { useKeymapSelector } from "@opentui/keymap/solid";
 import { useFocus } from "../context/focus";
+import { useKeyGroups } from "./keymap-context";
 import {
   dropShadowed,
   filterRelevant,
@@ -30,9 +31,10 @@ export function useHelpItems<Ctx>(
   options?: HelpItemOptions,
 ): Accessor<HelpItem[]> {
   const bindings = useReachableBindings();
+  const groups = useKeyGroups();
   return () => {
     const all = bindings();
     const relevant = ctx ? filterRelevant<unknown>(all, ctx()) : all;
-    return getHelpItems(dropShadowed(relevant), options);
+    return getHelpItems(dropShadowed(relevant), { groups, ...options });
   };
 }

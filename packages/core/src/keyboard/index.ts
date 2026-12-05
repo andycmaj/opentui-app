@@ -7,7 +7,32 @@ export {
   navBindings,
   modalNavBindings,
   toastBindings,
+  DEFAULT_KEY_TIMING,
+  type KeyGroups,
+  type KeyTiming,
 } from "./keymap";
+export {
+  escapeLetters,
+  keyProblem,
+  keyStrokes,
+  startsWithTypingStroke,
+} from "./key-spelling";
+export {
+  EscapeSequences,
+  isRelease,
+  plainLetter,
+  type EscapeKey,
+  type EscapeStep,
+} from "./escape-sequence";
+export {
+  applyKeyOverrides,
+  type AppliedOverrides,
+  type KeyOverrides,
+  type RefusedOverride,
+} from "./overrides";
+export { whichKeyEntries, type WhichKeyEntry } from "./which-key";
+export { spelledSequence, usePendingSequence } from "./use-pending-sequence";
+export { useInputEscapes, type InputEscapesOptions } from "./use-input-escapes";
 export {
   dropShadowed,
   filterRelevant,
@@ -26,9 +51,13 @@ export {
 } from "./keymap-utils";
 export {
   KeymapProvider,
+  textInputFocused,
+  useKeyGroups,
   useKeymap,
   useKeymapTable,
+  useKeyTiming,
   type AppKeymap,
+  type KeymapProviderProps,
 } from "./keymap-context";
 export {
   MODAL_PRIORITY,
@@ -38,6 +67,8 @@ export {
 } from "./use-scope";
 export { useHelpItems, useReachableBindings } from "./use-help-items";
 export {
+  escapeKeys,
   useKeyPassthrough,
+  type KeyPassthrough,
   type KeyPassthroughOptions,
 } from "./use-key-passthrough";

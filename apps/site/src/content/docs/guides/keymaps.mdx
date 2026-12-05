@@ -43,13 +43,15 @@ and `navBindings()` give every app the same core keys.
 
 Each binding has:
 
-| Field      | Meaning                                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------------------------- |
-| `key`      | `@opentui/keymap` syntax: `"j"`, `"return"`, `"ctrl+p"`, `"shift+g"`. Upper case does not imply shift.        |
-| `cmd`      | The command it runs.                                                                                          |
-| `desc`     | The description in the help screen and palette.                                                               |
-| `help`     | Optional. When set, the binding appears in the footer with this label.                                        |
-| `relevant` | Optional. The binding is listed in the footer and help only while this returns true. It never blocks the key. |
+| Field      | Meaning                                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `key`      | A chord (`"ctrl+p"`), a single key (`"j"`, `"return"`, `"G"`: an upper-case letter is the shifted one) or a sequence (`"g,r"`). |
+| `cmd`      | The command it runs.                                                                                                            |
+| `desc`     | The description in the help screen and palette.                                                                                 |
+| `help`     | Optional. When set, the binding appears in the footer with this label.                                                          |
+| `relevant` | Optional. The binding is listed in the footer and help only while this returns true. It never blocks the key.                   |
+| `escape`   | Optional. A two-letter sequence (`"k,j"`) that works in a text input or an attached terminal. See below.                        |
+| `typing`   | Optional. Keep a key that types (a letter, space) on while a text input has focus; the handler decides.                         |
 
 ## Which scope wins
 
@@ -117,6 +119,50 @@ whole pane layout.
 In the example, `x` (clear the log) has no `help` label, so it appears in the
 help screen but not in the footer.
 
+## Sequences and the which-key popup
+
+A sequence is keys typed one after another, written with commas: `"g,r"`,
+`"f,1"`, `"t,S"`. Its first key waits for the next; `escape` gives it up and
+`backspace` steps back. Label its prefixes on the provider, and add
+`<WhichKey />` to the shell: once a sequence has waited `whichKeyMs`, it
+lists the keys that can follow here, relevant to the context you pass it.
+
+```tsx
+<KeymapProvider
+  keymap={keymap}
+  groups={{ g: "go to", t: "task" }}
+  timing={{ whichKeyMs: 300, sequenceMs: 1000, escapeMs: 180 }}
+>
+  <Shell />
+  <WhichKey ctx={helpCtx} />
+</KeymapProvider>
+```
+
+The footer folds a labeled prefix's sequences into one hint (`g go to`), or
+shows the one sequence that applies (`xa archive`). A key that runs a
+command and also starts a sequence runs its command after `sequenceMs` with
+no second key. `usePendingSequence()` gives the keys typed so far.
+
+While a text input has focus, a key that types never dispatches (set
+`typing` to keep one), so typing `gr` types it. Chords still work there.
+
+## Escape sequences
+
+Two letters typed fast, vim's `jk`, can leave a text input or an attached
+terminal, where every other letter is text. Mark the binding `escape` in
+the scope of the input (`useInputEscapes(scope, () => input)`) or the
+terminal (`useKeyPassthrough(scope, ...)`). The input types the first letter
+at once and takes it back out when the second follows within `escapeMs`; the
+terminal holds it until then.
+
+## Overrides
+
+`applyKeyOverrides(table, { "goto.rail": "g,g", "task.ignore": null })`
+lays a user's keys over the table: one key per command, `null` unbinds. It
+returns the new table and the overrides it refused (an unknown command, a
+bad key, a key another command holds in that scope), each with its reason;
+a refused command keeps its default.
+
 ## Modals
 
 `Modal`, and everything built on it (the command palette, the help screen),
@@ -125,8 +171,7 @@ app keys can't fire, and typing in its filter input never triggers them.
 Closing it returns focus to the pane you were in.
 
 Lists inside modals use `modalNavBindings`, which are all non-printing keys
-(arrows, `ctrl+j`/`ctrl+k`, `return`), so every typed character still reaches
-the filter.
+(arrows and `return`), so every typed character still reaches the filter.
 
 ## The full example
 

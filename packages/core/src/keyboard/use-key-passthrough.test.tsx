@@ -14,10 +14,14 @@ import { useKeyPassthrough } from "./use-key-passthrough";
 const table: KeymapTable = {
   app: baseAppBindings,
   tree: navBindings(),
-  term: [{ key: "ctrl+]", cmd: "term.detach", desc: "detach", help: "detach" }],
+  term: [
+    { key: "ctrl+]", cmd: "term.detach", desc: "detach", help: "detach" },
+    { key: "k,j", cmd: "term.detach", desc: "detach", escape: true },
+  ],
 };
 
 const [enabled, setEnabled] = createSignal(true);
+const [escapes, setEscapes] = createSignal(true);
 
 function Shell(props: { log: string[] }) {
   const focus = useFocus();
@@ -52,6 +56,7 @@ function Shell(props: { log: string[] }) {
   useKeyPassthrough("term", (e) => props.log.push(`pty:${e.name}`), {
     target: () => term,
     enabled,
+    escapes,
   });
 
   return (
@@ -70,6 +75,7 @@ let destroy: (() => void) | undefined;
 afterEach(() => {
   destroy?.();
   setEnabled(true);
+  setEscapes(true);
 });
 
 async function setup() {
@@ -89,6 +95,7 @@ async function setup() {
     await new Promise((r) => setTimeout(r, 20));
     await t.renderOnce();
   };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const press = async (
     key: string,
     mods?: { shift?: boolean; ctrl?: boolean },
@@ -97,7 +104,7 @@ async function setup() {
     await settle();
   };
   await settle();
-  return { log, press };
+  return { log, press, t, wait };
 }
 
 describe("useKeyPassthrough", () => {
@@ -132,5 +139,37 @@ describe("useKeyPassthrough", () => {
     setEnabled(false);
     await press("q");
     expect(log).toEqual(["quit"]);
+  });
+
+  test("an escape sequence detaches, and its first letter never reaches the handler", async () => {
+    const { log, t, wait } = await setup();
+    t.mockInput.pressKey("TAB");
+    await wait(20);
+    t.mockInput.pressKey("k");
+    t.mockInput.pressKey("j");
+    await wait(20);
+    expect(log).toEqual(["detach"]);
+  });
+
+  test("a held letter goes on after the window, or ahead of the next key", async () => {
+    const { log, press, t, wait } = await setup();
+    await press("TAB");
+    t.mockInput.pressKey("k");
+    expect(log).toEqual([]);
+    await wait(250);
+    expect(log).toEqual(["pty:k"]);
+    t.mockInput.pressKey("k");
+    t.mockInput.pressKey("x");
+    await wait(20);
+    expect(log).toEqual(["pty:k", "pty:k", "pty:x"]);
+  });
+
+  test("escapes off: every letter goes straight through", async () => {
+    const { log, press } = await setup();
+    await press("TAB");
+    setEscapes(false);
+    await press("k");
+    await press("j");
+    expect(log).toEqual(["pty:k", "pty:j"]);
   });
 });

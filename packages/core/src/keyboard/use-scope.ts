@@ -6,6 +6,7 @@ import { useBindings } from "@opentui/keymap/solid";
 import type { Command } from "./commands";
 import type { BindingSpec, Scope } from "./keymap";
 import { useKeymapTable } from "./keymap-context";
+import { startsWithTypingStroke } from "./key-spelling";
 
 // A handler may return exactly false to decline the key, letting it fall
 // through to lower layers or the focused renderable (e.g. a text input).
@@ -48,10 +49,19 @@ export function useScope(
   }));
 
   const bindings = specs.map((spec) => ({
-    key: spec.key,
+    // An escape sequence is held by the input or terminal, never the engine,
+    // which would make its first letter a prefix. A key name no terminal
+    // sends keeps it in help queries and out of dispatch.
+    key: spec.escape ? { name: `escape-sequence:${spec.key}` } : spec.key,
     cmd: spec.cmd,
     desc: spec.desc,
     scope,
+    // The spelling the app wrote, for help and the which-key popup.
+    spelled: spec.key,
+    ...(spec.escape ? { escape: true } : {}),
+    ...(!spec.escape && !spec.typing && startsWithTypingStroke(spec.key)
+      ? { typingGuard: true }
+      : {}),
     ...(spec.help ? { help: spec.help } : {}),
     ...(spec.relevant
       ? { relevant: (ctx: unknown) => spec.relevant?.(ctx) ?? true }
