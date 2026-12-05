@@ -37,7 +37,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: opentui-app/.bun-version
 
       - name: Install
         working-directory: opentui-app
