@@ -50,6 +50,19 @@ export const baseAppBindings: BindingSpec[] = [
   },
 ];
 
+// The `toast` scope: its layer exists only while an error toast is up, above
+// every pane and modal, so Esc dismisses the error and does nothing else. The
+// Toast component falls back to these when the app's table has no `toast`
+// entry; list them there to rebind the key or show it in help.
+export const toastBindings: BindingSpec[] = [
+  {
+    key: "escape",
+    cmd: BaseCommands.TOAST_DISMISS,
+    desc: "dismiss the error (the newest, one at a time)",
+    help: "dismiss",
+  },
+];
+
 // Standard vim-style navigation (j/k, arrows, g/G, PgUp/PgDn). Every navigable
 // pane in an app typically shares these.
 export function navBindings(): BindingSpec[] {

@@ -20,6 +20,9 @@ export const BaseCommands = {
   // Scrolling
   SCROLL_PAGEUP: "scroll.pageup",
   SCROLL_PAGEDOWN: "scroll.pagedown",
+
+  // The newest error toast, over every pane and modal while one is up.
+  TOAST_DISMISS: "toast.dismiss",
 } as const;
 
 // Commands every modal layer understands. `Modal` owns MODAL_CLOSE; list-style

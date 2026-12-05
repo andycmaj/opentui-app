@@ -176,7 +176,7 @@ bun run format          # oxfmt
 
 The demo exercises every primitive: two panes, cursor nav (`j`/`k`/`g`/`G`),
 `Tab` pane cycling, `l` in the detail pane for a streaming `LogBufferView`, `Ctrl-E` sidebar toggle, `:` command palette, `?` help, `r`
-refresh toast, and `t` to cycle all four themes.
+refresh toast, `e` an error toast that stays until `Esc`, and `t` to cycle all four themes.
 
 `bun run dev:example keymaps` runs the keymaps example: two pane scopes plus
 the app scope, with a dispatch log showing which scope handled each key. The

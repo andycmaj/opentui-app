@@ -3,7 +3,7 @@ export { PaneHeader } from "./pane-header";
 export { StatusIndicator } from "./status-indicator";
 export { Footer } from "./footer";
 export { Card } from "./card";
-export { Toast } from "./toast";
+export { Toast, errorHint, TOAST_PRIORITY, type ToastProps } from "./toast";
 export { Marker } from "./marker";
 export { ErrorFallback } from "./error-fallback";
 export {

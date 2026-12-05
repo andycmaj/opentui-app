@@ -7,9 +7,14 @@ export {
   type ModalState,
 } from "./focus";
 export {
+  createToasts,
+  MAX_ERRORS,
   ToastProvider,
+  ToastVariant,
   useToast,
-  type ToastMessage,
-  type ToastVariant,
+  type ErrorToast,
+  type InfoToast,
   type ToastContextValue,
+  type ToastMessage,
+  type Toasts,
 } from "./toast";
