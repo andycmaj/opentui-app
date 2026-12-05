@@ -23,6 +23,7 @@ import {
   type KeyTiming,
 } from "./keymap";
 import { keyStrokes, strokeInput } from "./key-spelling";
+import { inHelpQuery } from "./help-query";
 
 export { useKeymap };
 export type AppKeymap = ReturnType<typeof useKeymap>;
@@ -34,20 +35,6 @@ interface KeymapSettings {
 }
 
 const KeymapTableContext = createContext<KeymapSettings>();
-
-// True while a help query runs. Not keymap data: setting that notifies the
-// keymap's state listeners, which re-run the help query.
-let helpQuery = false;
-
-export function asHelpQuery<T>(query: () => T): T {
-  const was = helpQuery;
-  helpQuery = true;
-  try {
-    return query();
-  } finally {
-    helpQuery = was;
-  }
-}
 
 // A text input has focus: keys that type belong to it.
 export function textInputFocused(renderer: CliRenderer): boolean {
@@ -66,7 +53,7 @@ function registerFrameworkFields(
     // has focus, so the guard stands aside for it.
     typingGuard(value, ctx) {
       if (value !== true) return;
-      ctx.activeWhen(() => helpQuery || !textInputFocused(renderer));
+      ctx.activeWhen(() => inHelpQuery() || !textInputFocused(renderer));
     },
     escape(value, ctx) {
       if (value === true) ctx.attr("escape", true);
