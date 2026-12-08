@@ -143,6 +143,19 @@ shows the one sequence that applies (`xa archive`). A key that runs a
 command and also starts a sequence runs its command after `sequenceMs` with
 no second key. `usePendingSequence()` gives the keys typed so far.
 
+The popup sits above the bottom edge, `bottom` rows up (the footer's height,
+default 2), and `right` columns in from the right (default 2). Pass `left`
+instead to start it at a column, such as just right of a sidebar:
+
+```tsx
+<WhichKey ctx={helpCtx} bottom={3} left={sidebarWidth + 2} />
+```
+
+On a terminal too narrow to hold it there, a `left` popup pulls back left
+until it fits, never past column 0. `whichKeyWidth(entries)` and
+`whichKeyLeft(wanted, width, screenWidth)` are the same measurements, for an
+app that draws its own popup from `whichKeyEntries`.
+
 While a text input has focus, a key that types never dispatches (set
 `typing` to keep one), so typing `gr` types it. Chords still work there.
 

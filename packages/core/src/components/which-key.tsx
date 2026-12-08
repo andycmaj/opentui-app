@@ -1,7 +1,7 @@
 // The which-key popup: once a sequence has been pending for the keymap's
-// `whichKeyMs`, the keys that can follow it here, bottom-right above the
-// footer. It waits for a key; Esc gives the sequence up, Backspace steps
-// back (KeymapProvider).
+// `whichKeyMs`, the keys that can follow it here, above the footer: at the
+// bottom right by default, or from a `left` column. It waits for a key; Esc
+// gives the sequence up, Backspace steps back (KeymapProvider).
 
 import {
   createEffect,
@@ -12,6 +12,7 @@ import {
   Show,
   type Accessor,
 } from "solid-js";
+import { useTerminalDimensions } from "@opentui/solid";
 import { useTheme } from "../theme";
 import {
   useKeyGroups,
@@ -20,13 +21,23 @@ import {
 } from "../keyboard/keymap-context";
 import { usePendingSequence } from "../keyboard/use-pending-sequence";
 import { formatKey, reachableBindings } from "../keyboard/keymap-utils";
-import { whichKeyEntries } from "../keyboard/which-key";
+import {
+  whichKeyEntries,
+  whichKeyLeft,
+  whichKeyWidth,
+} from "../keyboard/which-key";
 
 export interface WhichKeyProps<Ctx> {
   // The app's help context, for each binding's `relevant`.
   ctx?: Accessor<Ctx>;
   // Rows above the bottom edge (the footer's height).
   bottom?: number;
+  // Columns in from the right edge, when `left` is not given. Default 2.
+  right?: number;
+  // The column the popup's left edge starts at, for an app that wants it
+  // beside a sidebar rather than at the right. Pulled back left when the
+  // terminal is too narrow to hold it there; wins over `right`.
+  left?: number;
 }
 
 export function WhichKey<Ctx>(props: WhichKeyProps<Ctx>) {
@@ -35,6 +46,7 @@ export function WhichKey<Ctx>(props: WhichKeyProps<Ctx>) {
   const groups = useKeyGroups();
   const timing = useKeyTiming();
   const pending = usePendingSequence();
+  const dims = useTerminalDimensions();
   const [shown, setShown] = createSignal("");
 
   createEffect(
@@ -56,12 +68,17 @@ export function WhichKey<Ctx>(props: WhichKeyProps<Ctx>) {
     );
   const keyWidth = () =>
     Math.max(1, ...entries().map((entry) => entry.key.length));
+  const left = () =>
+    props.left === undefined
+      ? undefined
+      : whichKeyLeft(props.left, whichKeyWidth(entries()), dims().width);
 
   return (
     <Show when={shown() && entries().length > 0}>
       <box
         position="absolute"
-        right={2}
+        left={left()}
+        right={left() === undefined ? (props.right ?? 2) : undefined}
         bottom={props.bottom ?? 2}
         flexDirection="column"
         border

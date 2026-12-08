@@ -30,7 +30,12 @@ export {
   type KeyOverrides,
   type RefusedOverride,
 } from "./overrides";
-export { whichKeyEntries, type WhichKeyEntry } from "./which-key";
+export {
+  whichKeyEntries,
+  whichKeyLeft,
+  whichKeyWidth,
+  type WhichKeyEntry,
+} from "./which-key";
 export { spelledSequence, usePendingSequence } from "./use-pending-sequence";
 export { useInputEscapes, type InputEscapesOptions } from "./use-input-escapes";
 export {
