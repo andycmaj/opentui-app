@@ -67,6 +67,7 @@ export interface HelpBinding<Ctx = unknown> {
   // An escape sequence (`BindingSpec.escape`): it works only while typing.
   escape?: boolean;
   relevant?: (ctx: Ctx) => boolean;
+  label?: (ctx: Ctx) => string | null | undefined;
 }
 
 /**
@@ -110,6 +111,10 @@ export function reachableBindings(
           typeof attrs.relevant === "function"
             ? (attrs.relevant as (ctx: unknown) => boolean)
             : undefined,
+        label:
+          typeof attrs.label === "function"
+            ? (attrs.label as (ctx: unknown) => string | null | undefined)
+            : undefined,
       });
     }
   }
@@ -130,6 +135,7 @@ export function getScopeBindings<Ctx>(
     help: spec.help,
     scope,
     relevant: spec.relevant?.bind(spec),
+    label: spec.label?.bind(spec),
   }));
 }
 
@@ -150,13 +156,28 @@ export function mergeByCommand(bindings: HelpBinding[]): HelpRow[] {
   return [...rows.values()];
 }
 
-// Drop bindings whose `relevant` predicate rejects the given context.
-// Bindings without a predicate are always relevant.
+// Drop bindings whose `relevant` predicate rejects the given context, or
+// whose `label` hides them (null). Bindings without either are always
+// relevant.
 export function filterRelevant<Ctx>(
   bindings: HelpBinding<Ctx>[],
   ctx: Ctx,
 ): HelpBinding<Ctx>[] {
-  return bindings.filter((b) => b.relevant?.(ctx) ?? true);
+  return bindings.filter(
+    (b) => (b.relevant?.(ctx) ?? true) && b.label?.(ctx) !== null,
+  );
+}
+
+// The bindings shown in this context, each `desc` replaced by its `label`
+// where that gives words: what the which-key popup and footer list.
+export function inContext<Ctx>(
+  bindings: HelpBinding<Ctx>[],
+  ctx: Ctx,
+): HelpBinding<Ctx>[] {
+  return filterRelevant(bindings, ctx).map((b) => {
+    const label = b.label?.(ctx);
+    return typeof label === "string" ? { ...b, desc: label } : b;
+  });
 }
 
 /**

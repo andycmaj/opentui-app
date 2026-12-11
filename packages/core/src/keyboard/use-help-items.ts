@@ -8,7 +8,7 @@ import { useFocus } from "../context/focus";
 import { useKeyGroups } from "./keymap-context";
 import {
   dropShadowed,
-  filterRelevant,
+  inContext,
   getHelpItems,
   reachableBindings,
   type HelpBinding,
@@ -34,7 +34,7 @@ export function useHelpItems<Ctx>(
   const groups = useKeyGroups();
   return () => {
     const all = bindings();
-    const relevant = ctx ? filterRelevant<unknown>(all, ctx()) : all;
+    const relevant = ctx ? inContext<unknown>(all, ctx()) : all;
     return getHelpItems(dropShadowed(relevant), { groups, ...options });
   };
 }

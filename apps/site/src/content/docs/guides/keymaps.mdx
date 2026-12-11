@@ -43,15 +43,16 @@ and `navBindings()` give every app the same core keys.
 
 Each binding has:
 
-| Field      | Meaning                                                                                                                         |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `key`      | A chord (`"ctrl+p"`), a single key (`"j"`, `"return"`, `"G"`: an upper-case letter is the shifted one) or a sequence (`"g,r"`). |
-| `cmd`      | The command it runs.                                                                                                            |
-| `desc`     | The description in the help screen and palette.                                                                                 |
-| `help`     | Optional. When set, the binding appears in the footer with this label.                                                          |
-| `relevant` | Optional. The binding is listed in the footer and help only while this returns true. It never blocks the key.                   |
-| `escape`   | Optional. A two-letter sequence (`"k,j"`) that works in a text input or an attached terminal. See below.                        |
-| `typing`   | Optional. Keep a key that types (a letter, space) on while a text input has focus; the handler decides.                         |
+| Field      | Meaning                                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `key`      | A chord (`"ctrl+p"`), a single key (`"j"`, `"return"`, `"G"`: an upper-case letter is the shifted one) or a sequence (`"g,r"`).   |
+| `cmd`      | The command it runs.                                                                                                              |
+| `desc`     | The description in the help screen and palette.                                                                                   |
+| `help`     | Optional. When set, the binding appears in the footer with this label.                                                            |
+| `relevant` | Optional. The binding is listed in the footer and help only while this returns true. It never blocks the key.                     |
+| `label`    | Optional. Words read from the help context each time the binding is shown. See [Words from the context](#words-from-the-context). |
+| `escape`   | Optional. A two-letter sequence (`"k,j"`) that works in a text input or an attached terminal. See below.                          |
+| `typing`   | Optional. Keep a key that types (a letter, space) on while a text input has focus; the handler decides.                           |
 
 ## Which scope wins
 
@@ -155,6 +156,36 @@ On a terminal too narrow to hold it there, a `left` popup pulls back left
 until it fits, never past column 0. `whichKeyWidth(entries)` and
 `whichKeyLeft(wanted, width, screenWidth)` are the same measurements, for an
 app that draws its own popup from `whichKeyEntries`.
+
+### Words from the context
+
+A binding's `desc` is fixed. When its words should follow the app's state,
+such as `l` then a digit opening the links on the row under the cursor, each
+digit named by its link's title, give it a `label`. It is read from the
+context you pass `<WhichKey ctx>` (and `useHelpItems(ctx)`) each time they
+show. A string replaces `desc`; `null` hides the binding, as `relevant`
+returning false would; `undefined` keeps `desc`.
+
+```ts
+const linkBindings: BindingSpec<HelpCtx>[] = LINK_COMMANDS.map((cmd, i) => ({
+  key: `l,${(i + 1) % 10}`,
+  cmd,
+  desc: `open link ${i + 1}`,
+  label: (c) => c.linkTitles?.[i] ?? null,
+}));
+```
+
+When every key under a prefix is hidden, the popup shows nothing at all.
+Give the prefix an `empty` line to say why instead:
+
+```tsx
+<WhichKey ctx={helpCtx} empty={{ l: "no links" }} />
+```
+
+The line shows only where the focused layers bind keys under that prefix.
+An app with its own footer gets the same words from
+`inContext(bindings, ctx)`, which drops what is hidden and puts each label in
+`desc`, ready for `getHelpItems`.
 
 While a text input has focus, a key that types never dispatches (set
 `typing` to keep one), so typing `gr` types it. Chords still work there.

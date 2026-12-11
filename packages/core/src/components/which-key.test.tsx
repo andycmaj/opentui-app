@@ -132,3 +132,85 @@ describe("whichKeyLeft", () => {
     expect(whichKeyLeft(50, 90, 70)).toBe(0);
   });
 });
+
+// Riker's l then a digit: each digit named by the title of the link it opens
+// on the row under the cursor, read each time the popup shows.
+interface LinkCtx {
+  titles: string[];
+}
+
+const linkTable: KeymapTable<LinkCtx> = {
+  app: [0, 1, 2].map((i) => ({
+    key: `l,${i + 1}`,
+    cmd: `link.${i + 1}`,
+    desc: `link ${i + 1}`,
+    label: (c: LinkCtx) => c.titles[i] ?? null,
+  })),
+};
+
+function LinkShell(props: { ctx: () => LinkCtx }) {
+  const noop = () => {};
+  useScope("app", { "link.1": noop, "link.2": noop, "link.3": noop });
+  return (
+    <box width="100%" height="100%">
+      <WhichKey bottom={0} ctx={props.ctx} empty={{ l: "no links" }} />
+    </box>
+  );
+}
+
+describe("WhichKey dynamic labels", () => {
+  async function render(ctx: () => LinkCtx) {
+    const Root = (): JSX.Element => (
+      <ThemeProvider>
+        <FocusProvider panes={[]}>
+          <KeymapProvider
+            keymap={linkTable}
+            groups={{ l: "links" }}
+            timing={{ sequenceMs: 500, whichKeyMs: 20 }}
+          >
+            <LinkShell ctx={ctx} />
+          </KeymapProvider>
+        </FocusProvider>
+      </ThemeProvider>
+    );
+    const t = await testRender(Root, { width: 80, height: 12 });
+    destroy = () => t.renderer.destroy();
+    const settle = async (ms = 20) => {
+      await new Promise((r) => setTimeout(r, ms));
+      await t.renderOnce();
+    };
+    await settle();
+    return {
+      async popup(): Promise<string> {
+        t.mockInput.pressKey("l");
+        await settle(80);
+        const frame = t.captureCharFrame();
+        t.mockInput.pressEscape();
+        await settle();
+        return frame;
+      },
+    };
+  }
+
+  test("names each key from the context, read at show time", async () => {
+    let ctx: LinkCtx = { titles: ["Design doc", "The PR"] };
+    const app = await render(() => ctx);
+    const first = await app.popup();
+    expect(first).toContain("1  Design doc");
+    expect(first).toContain("2  The PR");
+    // A label of null hides the key: there is no third link.
+    expect(first).not.toContain("link 3");
+
+    ctx = { titles: ["Slack thread"] };
+    const second = await app.popup();
+    expect(second).toContain("1  Slack thread");
+    expect(second).not.toContain("The PR");
+  });
+
+  test("a prefix with nothing relevant shows its empty hint", async () => {
+    const app = await render(() => ({ titles: [] }));
+    const frame = await app.popup();
+    expect(frame).toContain("─ l ─");
+    expect(frame).toContain("no links");
+  });
+});

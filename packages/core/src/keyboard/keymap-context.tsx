@@ -70,6 +70,9 @@ function registerFrameworkFields(
     relevant(value, ctx) {
       if (typeof value === "function") ctx.attr("relevant", value);
     },
+    label(value, ctx) {
+      if (typeof value === "function") ctx.attr("label", value);
+    },
   });
 }
 
