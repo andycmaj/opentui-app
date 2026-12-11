@@ -35,12 +35,14 @@ export {
   whichKeyLeft,
   whichKeyWidth,
   type WhichKeyEntry,
+  type WhichKeyOptions,
 } from "./which-key";
 export { spelledSequence, usePendingSequence } from "./use-pending-sequence";
 export { useInputEscapes, type InputEscapesOptions } from "./use-input-escapes";
 export {
   dropShadowed,
   filterRelevant,
+  inContext,
   formatKey,
   formatStroke,
   getHelpItems,

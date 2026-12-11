@@ -11,7 +11,7 @@ import { BaseCommands, ModalCommands, type Command } from "./commands";
 export type Scope = string;
 
 // `Ctx` is the app's help context (e.g. the selected item), consumed only by
-// `relevant`. It defaults to `unknown` so framework code can accept any app's
+// `relevant` and `label`. It defaults to `unknown` so framework code can accept any app's
 // table.
 export interface BindingSpec<Ctx = unknown> {
   // A chord ("ctrl+p"), a single key ("j", "return", "F": an upper-case
@@ -25,6 +25,12 @@ export interface BindingSpec<Ctx = unknown> {
   // true. It never gates dispatch. Method syntax keeps `BindingSpec<Ctx>`
   // assignable to `BindingSpec`.
   relevant?(ctx: Ctx): boolean;
+  // Words read from the context each time the binding is shown, for a label
+  // that follows the app's state (the title of the link a digit opens). A
+  // string replaces `desc` in the which-key popup and the footer; null hides
+  // the binding there, as `relevant` returning false would; undefined keeps
+  // `desc`. Like `relevant`, it never gates dispatch.
+  label?(ctx: Ctx): string | null | undefined;
   // A two-letter sequence ("k,j") that works in a focused text input or an
   // attached terminal, where its first letter is held for the escape
   // window. Never dispatched by the engine.

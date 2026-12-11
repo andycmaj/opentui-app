@@ -28,8 +28,11 @@ import {
 } from "../keyboard/which-key";
 
 export interface WhichKeyProps<Ctx> {
-  // The app's help context, for each binding's `relevant`.
+  // The app's help context, for each binding's `relevant` and `label`.
   ctx?: Accessor<Ctx>;
+  // Per prefix ({ l: "no links" }): a muted line shown when keys follow the
+  // prefix here but none is relevant now, in place of no popup.
+  empty?: Record<string, string>;
   // Rows above the bottom edge (the footer's height).
   bottom?: number;
   // Columns in from the right edge, when `left` is not given. Default 2.
@@ -65,6 +68,7 @@ export function WhichKey<Ctx>(props: WhichKeyProps<Ctx>) {
       shown(),
       groups,
       props.ctx?.(),
+      { empty: props.empty },
     );
   const keyWidth = () =>
     Math.max(1, ...entries().map((entry) => entry.key.length));
@@ -93,7 +97,13 @@ export function WhichKey<Ctx>(props: WhichKeyProps<Ctx>) {
             <box flexDirection="row">
               <text fg={theme.primary}>{entry.key.padEnd(keyWidth())}</text>
               <text
-                fg={entry.group ? (theme.accent ?? theme.primary) : theme.text}
+                fg={
+                  entry.hint
+                    ? (theme.textMuted ?? theme.text)
+                    : entry.group
+                      ? (theme.accent ?? theme.primary)
+                      : theme.text
+                }
               >
                 {`  ${entry.group ? "+" : ""}${entry.desc}`}
               </text>

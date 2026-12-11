@@ -1,12 +1,13 @@
 // What the which-key popup lists for a pending sequence: the next keys from
 // the bindings reachable here, each a command or a group of further keys,
-// relevant to the app's help context.
+// relevant to the app's help context and named by each binding's `label`
+// where it gives words.
 
 import type { KeyGroups } from "./keymap";
 import {
   dropShadowed,
-  filterRelevant,
   formatKey,
+  inContext,
   type HelpBinding,
 } from "./keymap-utils";
 import { keyStrokes } from "./key-spelling";
@@ -18,6 +19,16 @@ export interface WhichKeyEntry {
   desc: string;
   // More keys follow it.
   group: boolean;
+  // A line that stands for no keys: the `empty` hint of a prefix with
+  // nothing to offer here. Its `key` is empty.
+  hint?: boolean;
+}
+
+export interface WhichKeyOptions {
+  // Per prefix, as spelled ({ l: "no links" }): the one line to show when
+  // keys follow that prefix here but none is relevant to the context, rather
+  // than no popup at all.
+  empty?: Record<string, string>;
 }
 
 export function whichKeyEntries<Ctx>(
@@ -25,16 +36,21 @@ export function whichKeyEntries<Ctx>(
   pending: string,
   groups: KeyGroups,
   ctx?: Ctx,
+  options: WhichKeyOptions = {},
 ): WhichKeyEntry[] {
   if (!pending) return [];
   const typed = keyStrokes(pending);
-  const live = ctx === undefined ? reachable : filterRelevant(reachable, ctx);
+  const follows = (b: HelpBinding<Ctx>): boolean => {
+    const strokes = b.strokes;
+    if (b.escape || !strokes || strokes.length <= typed.length) return false;
+    return typed.every((stroke, i) => strokes[i] === stroke);
+  };
+  const live = ctx === undefined ? reachable : inContext<Ctx>(reachable, ctx);
   const entries: WhichKeyEntry[] = [];
   const seen = new Set<string>();
   for (const b of dropShadowed(live)) {
-    const strokes = b.strokes;
-    if (b.escape || !strokes || strokes.length <= typed.length) continue;
-    if (typed.some((stroke, i) => strokes[i] !== stroke)) continue;
+    if (!follows(b)) continue;
+    const strokes = b.strokes ?? [];
     const next = strokes[typed.length] ?? "";
     if (seen.has(next)) continue;
     seen.add(next);
@@ -45,6 +61,12 @@ export function whichKeyEntries<Ctx>(
       desc: group ? (groups[prefix] ?? "more") : b.desc,
       group,
     });
+  }
+  // Only a prefix with keys under it here gets its hint: one the focused
+  // layers don't bind at all stays silent.
+  const hint = options.empty?.[typed.join(",")];
+  if (entries.length === 0 && hint && reachable.some(follows)) {
+    return [{ key: "", desc: hint, group: false, hint: true }];
   }
   return entries;
 }

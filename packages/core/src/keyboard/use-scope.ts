@@ -66,6 +66,7 @@ export function useScope(
     ...(spec.relevant
       ? { relevant: (ctx: unknown) => spec.relevant?.(ctx) ?? true }
       : {}),
+    ...(spec.label ? { label: (ctx: unknown) => spec.label?.(ctx) } : {}),
   }));
 
   // useBindings re-registers when anything read here changes, so only the
