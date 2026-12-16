@@ -51,7 +51,7 @@ Each binding has:
 | `help`     | Optional. When set, the binding appears in the footer with this label.                                                            |
 | `relevant` | Optional. The binding is listed in the footer and help only while this returns true. It never blocks the key.                     |
 | `label`    | Optional. Words read from the help context each time the binding is shown. See [Words from the context](#words-from-the-context). |
-| `escape`   | Optional. A two-letter sequence (`"k,j"`) that works in a text input or an attached terminal. See below.                          |
+| `escape`   | Optional. A two-letter sequence (`"k,j"`) that works in a text input, an attached terminal or a list. See below.                  |
 | `typing`   | Optional. Keep a key that types (a letter, space) on while a text input has focus; the handler decides.                           |
 
 ## Which scope wins
@@ -198,6 +198,12 @@ the scope of the input (`useInputEscapes(scope, () => input)`) or the
 terminal (`useKeyPassthrough(scope, ...)`). The input types the first letter
 at once and takes it back out when the second follows within `escapeMs`; the
 terminal holds it until then.
+
+A pane where both letters already move (a list's `k` and `j`) takes the same
+binding through `usePaneEscapes(scope, { target })`. The first letter moves
+at once, so a lone `k` never waits. When the second follows within
+`escapeMs`, it runs the sequence's command instead of its own key. A text
+input focused inside the pane keeps its letters.
 
 ## Overrides
 
