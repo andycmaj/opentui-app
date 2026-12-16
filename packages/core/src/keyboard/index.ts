@@ -74,8 +74,8 @@ export {
   type ScopeOptions,
 } from "./use-scope";
 export { useHelpItems, useReachableBindings } from "./use-help-items";
+export { escapeKeys } from "./use-escape-sequences";
 export {
-  escapeKeys,
   useKeyPassthrough,
   type KeyPassthrough,
   type KeyPassthroughOptions,

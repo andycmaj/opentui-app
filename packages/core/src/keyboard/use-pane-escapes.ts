@@ -9,15 +9,10 @@
 import { onCleanup } from "solid-js";
 import type { Renderable } from "@opentui/core";
 import { useRenderer } from "@opentui/solid";
-import {
-  textInputFocused,
-  useKeymap,
-  useKeymapTable,
-  useKeyTiming,
-} from "./keymap-context";
+import { textInputFocused } from "./keymap-context";
 import type { Scope } from "./keymap";
-import { EscapeSequences, isRelease, plainLetter } from "./escape-sequence";
-import { escapeKeys } from "./use-key-passthrough";
+import { isRelease, isWithin, plainLetter } from "./escape-sequence";
+import { useEscapeSequences } from "./use-escape-sequences";
 
 export interface PaneEscapesOptions {
   // The pane: its sequences apply while focus is within it.
@@ -27,27 +22,13 @@ export interface PaneEscapesOptions {
   enabled?: () => boolean;
 }
 
-function isWithin(node: Renderable | null, target: Renderable): boolean {
-  for (let n: Renderable | null = node; n; n = n.parent) {
-    if (n === target) return true;
-  }
-  return false;
-}
-
 export function usePaneEscapes(
   scope: Scope,
   options: PaneEscapesOptions,
 ): void {
   const renderer = useRenderer();
-  const keymap = useKeymap();
-  const timing = useKeyTiming();
-  const escapes = escapeKeys(useKeymapTable(), scope);
-  if (escapes.length === 0) return;
-  const held = new EscapeSequences<null>(
-    () => escapes,
-    () => timing.escapeMs,
-    () => {},
-  );
+  const { keymap, held, any } = useEscapeSequences<null>(scope, () => {});
+  if (!any) return;
   const stop = keymap.intercept("key", (ctx) => {
     const target = options.target();
     const focused = renderer.currentFocusedRenderable;
