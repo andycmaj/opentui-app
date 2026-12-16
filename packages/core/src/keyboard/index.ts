@@ -39,6 +39,7 @@ export {
 } from "./which-key";
 export { spelledSequence, usePendingSequence } from "./use-pending-sequence";
 export { useInputEscapes, type InputEscapesOptions } from "./use-input-escapes";
+export { usePaneEscapes, type PaneEscapesOptions } from "./use-pane-escapes";
 export {
   dropShadowed,
   filterRelevant,
