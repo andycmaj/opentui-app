@@ -5,6 +5,8 @@
 // passed or the next key is not the second half; an input types it at once
 // and takes it back out when the sequence fires.
 
+import type { Renderable } from "@opentui/core";
+
 export interface EscapeKey {
   // The two letters, "kj".
   letters: string;
@@ -19,6 +21,14 @@ export interface KeyLike {
   option?: boolean;
   super?: boolean;
   eventType?: string;
+}
+
+// Whether focus is on the target or anything inside it.
+export function isWithin(node: Renderable | null, target: Renderable): boolean {
+  for (let n: Renderable | null = node; n; n = n.parent) {
+    if (n === target) return true;
+  }
+  return false;
 }
 
 // A key's release (kitty protocol) neither starts nor breaks a sequence.

@@ -75,6 +75,8 @@ export function FocusProvider(props: ParentProps<{ panes?: string[] }>) {
     return activeModal() !== "none";
   }
 
+  // The nearest pane up from the node, not `isWithin` per pane: that finds
+  // the first registered, which for nested panes is the outer one.
   function paneContaining(renderable: Renderable | null): string | undefined {
     for (let node = renderable; node; node = node.parent) {
       for (const [pane, target] of targets()) {

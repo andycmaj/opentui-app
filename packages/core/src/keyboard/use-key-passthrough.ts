@@ -10,15 +10,9 @@
 import { onCleanup } from "solid-js";
 import type { KeyEvent, Renderable } from "@opentui/core";
 import { useRenderer } from "@opentui/solid";
-import { useKeymap, useKeymapTable, useKeyTiming } from "./keymap-context";
-import type { KeymapTable, Scope } from "./keymap";
-import {
-  EscapeSequences,
-  isRelease,
-  plainLetter,
-  type EscapeKey,
-} from "./escape-sequence";
-import { escapeLetters } from "./key-spelling";
+import type { Scope } from "./keymap";
+import { isRelease, isWithin, plainLetter } from "./escape-sequence";
+import { useEscapeSequences } from "./use-escape-sequences";
 
 export interface KeyPassthroughOptions {
   target: () => Renderable | null | undefined;
@@ -35,39 +29,20 @@ export interface KeyPassthrough {
   flush(): void;
 }
 
-// A scope's escape sequences, as two letters each.
-export function escapeKeys(table: KeymapTable, scope: Scope): EscapeKey[] {
-  return (table[scope] ?? []).flatMap((spec) => {
-    const letters = spec.escape ? escapeLetters(spec.key) : null;
-    return letters ? [{ letters, cmd: spec.cmd }] : [];
-  });
-}
-
-function isWithin(node: Renderable | null, target: Renderable): boolean {
-  for (let n: Renderable | null = node; n; n = n.parent) {
-    if (n === target) return true;
-  }
-  return false;
-}
-
 export function useKeyPassthrough(
   scope: Scope,
   onKey: (event: KeyEvent) => void,
   options: KeyPassthroughOptions,
 ): KeyPassthrough {
   const renderer = useRenderer();
-  const keymap = useKeymap();
-  const table = useKeymapTable();
-  const timing = useKeyTiming();
+  const { keymap, table, held } = useEscapeSequences<KeyEvent>(
+    scope,
+    onKey,
+    () => options.escapes?.() !== false,
+  );
   const reserved = (table[scope] ?? [])
     .filter((spec) => !spec.escape)
     .map((spec) => keymap.createKeyMatcher(spec.key));
-  const escapes = escapeKeys(table, scope);
-  const held = new EscapeSequences<KeyEvent>(
-    () => (options.escapes?.() === false ? [] : escapes),
-    () => timing.escapeMs,
-    onKey,
-  );
 
   const stop = keymap.intercept("key", (ctx) => {
     const target = options.target();

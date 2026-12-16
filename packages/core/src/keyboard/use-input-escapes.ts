@@ -5,10 +5,9 @@
 
 import { onCleanup } from "solid-js";
 import type { TextareaRenderable } from "@opentui/core";
-import { useKeymap, useKeymapTable, useKeyTiming } from "./keymap-context";
 import type { Scope } from "./keymap";
-import { EscapeSequences, isRelease, plainLetter } from "./escape-sequence";
-import { escapeKeys } from "./use-key-passthrough";
+import { isRelease, plainLetter } from "./escape-sequence";
+import { useEscapeSequences } from "./use-escape-sequences";
 
 export interface InputEscapesOptions {
   // Whether they apply now. Default: always.
@@ -22,15 +21,8 @@ export function useInputEscapes(
   input: () => TextareaRenderable | null | undefined,
   options: InputEscapesOptions = {},
 ): void {
-  const keymap = useKeymap();
-  const timing = useKeyTiming();
-  const escapes = escapeKeys(useKeymapTable(), scope);
-  if (escapes.length === 0) return;
-  const held = new EscapeSequences<string>(
-    () => escapes,
-    () => timing.escapeMs,
-    () => {},
-  );
+  const { keymap, held, any } = useEscapeSequences<string>(scope, () => {});
+  if (!any) return;
   const stop = keymap.intercept("key", (ctx) => {
     const field = input();
     if (!field?.focused || options.enabled?.() === false) return held.drop();
