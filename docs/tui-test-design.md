@@ -2,7 +2,7 @@
 
 Status (RIKER-0095): phase 1 and most of phase 2 are built, in
 `packages/tui-test`. That covers `defineTui`, the locators and matchers,
-snapshots, style queries, the cursor, headed mode, projects and failure
+snapshots, style queries, the cursor, headed mode, test presets and failure
 artifacts. Not built yet: `.each`, `toHaveExited`, `perfTest`,
 `launch({ profile })`, the perf probe, `mouse` and `tui-test report`. They are
 marked "planned" where they appear. Built on `libtmux` 0.1.2 (libtmux-ts),
@@ -29,8 +29,8 @@ import { defineTui, opentuiApp } from "@andycmaj/tui-test";
 const { test } = defineTui({
   app: opentuiApp({ cwd: "apps/example", entry: "./src/index.tsx" }),
   size: { cols: 100, rows: 30 },
-  // Each test runs once per project. The default is one pinned environment.
-  projects: [
+  // Each test runs once per preset. The default is one pinned environment.
+  presets: [
     { name: "utc" },
     { name: "new-york", env: { TZ: "America/New_York" } },
     { name: "kitty-keys", tmuxOptions: { "extended-keys": "always" } },
@@ -198,10 +198,10 @@ manual`. Without `escape-time 0`, a bare `Escape` gets delayed or merged
 
   A variable in `env` always wins over `unsetEnv` and the default unset list.
 
-- **Projects** run the same tests in other environments. Each project has a
+- **Test presets** run the same tests in other environments. Each preset has a
   name and can set `env`, `unsetEnv`, `tmuxOptions` and `size`. Each test
-  runs once per project, named `<test> [<project>]`, and bun keeps its
-  snapshots apart by that name. The body gets `project`. Use projects for:
+  runs once per preset, named `<test> [<preset>]`, and bun keeps its
+  snapshots apart by that name. The body gets `preset`. Use presets for:
   - a real time zone (`TZ=America/New_York`), because UTC hides offset and
     daylight saving bugs;
   - the kitty keyboard protocol (`extended-keys always`), to see the app work
@@ -259,15 +259,15 @@ What bun gives us (verified on 1.4.4):
 
 What it does not give us, and how we cover each gap:
 
-| Missing in bun test                                                                                                       | Workaround                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Fixtures (`test.extend`, `test.use`): `test.extend` is `undefined`                                                        | `defineTui(opts)` returns a `test` that wraps bun's `test`, builds `{ term, app, server, project }`, and tears it all down. It also exposes `.only`, `.skip`, `.todo`, `.concurrent`, `.if`, `.skipIf` (`.each` and `perf` are planned). |
-| Test info: hooks don't know the test name or whether it passed; `expect.getState` is absent; `afterEach` gets only `done` | The wrapper knows the name and catches the error itself. It uses that to write artifacts and then rethrows. It counts attempts under `--retry` itself.                                                                                   |
-| Custom reporter API: only console, dots and junit exist                                                                   | Artifacts are written to `test-results/<file>/<test>/`. The failure message includes the last screen and the artifact path. A later `tui-test report` command builds HTML from junit plus the artifacts.                                 |
-| Auto-waiting assertions, a default timeout for `expect`                                                                   | Our matchers, with `{ within }`. The default is 5 s and can be set in `defineTui`.                                                                                                                                                       |
-| A per-test timeout big enough for e2e (bun's default is 5 s)                                                              | The wrapper defaults to 30 s per test, set through bun's `{ timeout }`.                                                                                                                                                                  |
-| `expect.soft`                                                                                                             | Not planned. `expect.soft` can't be added, and our own soft mode would need its own failure reporting.                                                                                                                                   |
-| Benchmarks (`bench()`)                                                                                                    | A `perfTest` helper (see Perf).                                                                                                                                                                                                          |
+| Missing in bun test                                                                                                       | Workaround                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fixtures (`test.extend`, `test.use`): `test.extend` is `undefined`                                                        | `defineTui(opts)` returns a `test` that wraps bun's `test`, builds `{ term, app, server, preset }`, and tears it all down. It also exposes `.only`, `.skip`, `.todo`, `.concurrent`, `.if`, `.skipIf` (`.each` and `perf` are planned). |
+| Test info: hooks don't know the test name or whether it passed; `expect.getState` is absent; `afterEach` gets only `done` | The wrapper knows the name and catches the error itself. It uses that to write artifacts and then rethrows. It counts attempts under `--retry` itself.                                                                                  |
+| Custom reporter API: only console, dots and junit exist                                                                   | Artifacts are written to `test-results/<file>/<test>/`. The failure message includes the last screen and the artifact path. A later `tui-test report` command builds HTML from junit plus the artifacts.                                |
+| Auto-waiting assertions, a default timeout for `expect`                                                                   | Our matchers, with `{ within }`. The default is 5 s and can be set in `defineTui`.                                                                                                                                                      |
+| A per-test timeout big enough for e2e (bun's default is 5 s)                                                              | The wrapper defaults to 30 s per test, set through bun's `{ timeout }`.                                                                                                                                                                 |
+| `expect.soft`                                                                                                             | Not planned. `expect.soft` can't be added, and our own soft mode would need its own failure reporting.                                                                                                                                  |
+| Benchmarks (`bench()`)                                                                                                    | A `perfTest` helper (see Perf).                                                                                                                                                                                                         |
 
 Matcher types come from `declare module "bun:test" { interface Matchers<T> { ... } }`.
 Async matchers must be awaited. That makes `await expect(...)` mandatory, the
@@ -472,7 +472,7 @@ only with instrumentation in the app.
 
 The framework goes in a new workspace package, `packages/tui-test`, published
 as `@andycmaj/tui-test`. It works with any TUI, and `opentuiApp()` is just a
-launcher preset. The probe hook (`perf.mark`, the `TUITEST_PERF` writer) goes
+launch helper. The probe hook (`perf.mark`, the `TUITEST_PERF` writer) goes
 in `@andycmaj/opentui-app` core, guarded by the environment variable. It adds
 no dependencies. `libtmux` is a dependency of tui-test only. E2E files are
 named `*.e2e.test.ts`. The root `bun test` skips them with
@@ -491,7 +491,7 @@ named `*.e2e.test.ts`. The root `bun test` skips them with
    - Can `spawn({ from: pane, placement: "window" })` inherit the session's
      size? If it can, use `spawn`.
 3. **Extended keys (decided).** The default leaves tmux's `extended-keys`
-   off, as many terminals are. A project with
+   off, as many terminals are. A test preset with
    `tmuxOptions: { "extended-keys": "always" }` runs the same tests with the
    kitty keyboard protocol, so a suite can show the app working both ways.
 4. **Character widths.** tmux and OpenTUI can disagree on emoji and ambiguous
@@ -529,7 +529,7 @@ named `*.e2e.test.ts`. The root `bun test` skips them with
    - `recording.cast`, `app.log`, and the `KEEP`, `HEADED` and `SLOWMO`
      modes.
    - Style-aware locators and matchers, and `toHaveCursorAt`.
-   - Projects (environment variations), and check-once matchers on a
+   - Test presets (environment variations), and check-once matchers on a
      `Screen`. Done.
    - A CI job that builds tmux 3.8 and runs `test:e2e`. Done.
    - Adopt it in ghdash (fixture mode) and in Riker (demo plus fake-claude,

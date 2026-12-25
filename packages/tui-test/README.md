@@ -29,7 +29,7 @@ test("j moves the cursor", async ({ term }) => {
 
 `defineTui(options)` returns a `test` (with `.only`, `.skip`, `.todo`,
 `.concurrent`, `.if`, `.skipIf`) whose body receives
-`{ term, app, server, project }`. The default per-test timeout is 30s
+`{ term, app, server, preset }`. The default per-test timeout is 30s
 (`testTimeout`). Assertions keep re-checking for 5s (`within`). The body must
 finish a little before the test timeout, so a hung step still leaves
 artifacts.
@@ -41,9 +41,9 @@ artifacts.
   as variables that would point it at real data. A variable set in `env`
   always wins. The app also gets a private `TMUX_TMPDIR`, so a tmux server it
   starts (even `tmux -L name`) belongs to the test and is killed with it.
-- Projects: `projects: [{ name, env?, unsetEnv?, tmuxOptions?, size? }]` runs
-  each test once per project, named `<test> [<project>]`, with snapshots
-  kept per project. Use it for a real time zone
+- Test presets: `presets: [{ name, env?, unsetEnv?, tmuxOptions?, size? }]` runs
+  each test once per preset, named `<test> [<preset>]`, with snapshots
+  kept per preset. Use it for a real time zone
   (`env: { TZ: "America/New_York" }`) or the kitty keyboard protocol
   (`tmuxOptions: { "extended-keys": "always" }`).
 - Input: `term.press("Control+c" | "ArrowDown" | "j", { times? })` (Shift

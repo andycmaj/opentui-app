@@ -24,8 +24,8 @@ export interface TuiFixtures {
   readonly term: Terminal;
   readonly app: TuiApp;
   readonly server: Server;
-  // The project this run belongs to, when the suite has projects.
-  readonly project: Project | undefined;
+  // The preset this run belongs to, when the suite has presets.
+  readonly preset: TestPreset | undefined;
 }
 
 export const TraceMode = {
@@ -35,11 +35,11 @@ export const TraceMode = {
 } as const;
 export type TraceMode = (typeof TraceMode)[keyof typeof TraceMode];
 
-// One environment the suite runs in. With projects, each test runs once per
-// project, named "<test> [<project>]", and its snapshots are kept per project.
+// One environment the suite runs in. With presets, each test runs once per
+// preset, named "<test> [<preset>]", and its snapshots are kept per preset.
 // Use them to run the same tests with a real time zone, the kitty keyboard
 // protocol, a terminal's markers, or another size.
-export interface Project {
+export interface TestPreset {
   readonly name: string;
   readonly env?: Readonly<Record<string, string>>;
   readonly unsetEnv?: readonly string[];
@@ -48,7 +48,7 @@ export interface Project {
 }
 
 export interface DefineTuiOptions extends LaunchOptions {
-  readonly projects?: readonly Project[];
+  readonly presets?: readonly TestPreset[];
   // Where failure artifacts go. Default: <cwd>/test-results.
   readonly outputDir?: string;
   readonly trace?: TraceMode;
@@ -146,15 +146,15 @@ const attempts = new Map<string, number>();
 
 function launchOptionsFor(
   options: DefineTuiOptions,
-  project: Project | undefined,
+  preset: TestPreset | undefined,
 ): LaunchOptions {
-  if (project === undefined) return options;
+  if (preset === undefined) return options;
   return {
     ...options,
-    env: { ...options.env, ...project.env },
-    unsetEnv: [...(options.unsetEnv ?? []), ...(project.unsetEnv ?? [])],
-    tmuxOptions: { ...options.tmuxOptions, ...project.tmuxOptions },
-    ...(project.size === undefined ? {} : { size: project.size }),
+    env: { ...options.env, ...preset.env },
+    unsetEnv: [...(options.unsetEnv ?? []), ...(preset.unsetEnv ?? [])],
+    tmuxOptions: { ...options.tmuxOptions, ...preset.tmuxOptions },
+    ...(preset.size === undefined ? {} : { size: preset.size }),
   };
 }
 
@@ -188,11 +188,11 @@ class BodyTimeout extends Error {
 async function runBody(
   body: TuiTestBody,
   app: TuiApp,
-  project: Project | undefined,
+  preset: TestPreset | undefined,
   ms: number,
   testTimeout: number,
 ): Promise<void> {
-  const running = body({ term: app.term, app, server: app.server, project });
+  const running = body({ term: app.term, app, server: app.server, preset });
   // After a timeout the body keeps going against a closed app; its errors
   // then belong to no test.
   running.catch(() => {});
@@ -214,10 +214,10 @@ export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
   const fileSlug =
     file === undefined ? "tests" : slug(relative(process.cwd(), file), 120);
   const testTimeout = options.testTimeout ?? 30_000;
-  const projects: readonly (Project | undefined)[] =
-    options.projects === undefined || options.projects.length === 0
+  const presets: readonly (TestPreset | undefined)[] =
+    options.presets === undefined || options.presets.length === 0
       ? [undefined]
-      : options.projects;
+      : options.presets;
 
   function timeoutOf(o: TuiTestOptions | undefined): number {
     if (typeof o === "number") return o;
@@ -227,7 +227,7 @@ export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
   function run(
     name: string,
     body: TuiTestBody,
-    project: Project | undefined,
+    preset: TestPreset | undefined,
     timeout: number,
   ): () => Promise<void> {
     const key = `${fileSlug}\0${name}`;
@@ -242,14 +242,14 @@ export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
         process.env.TUITEST_HEADED === "1" || options.headed === true;
       const slowMo = slowMoFor(options, headed);
       const app = await launch({
-        ...launchOptionsFor(options, project),
+        ...launchOptionsFor(options, preset),
         headed,
         ...(slowMo === undefined ? {} : { slowMo }),
       });
       let failure: unknown;
       let failed = false;
       try {
-        await runBody(body, app, project, bodyDeadline(timeout), timeout);
+        await runBody(body, app, preset, bodyDeadline(timeout), timeout);
       } catch (error) {
         failure = error;
         failed = true;
@@ -305,14 +305,14 @@ export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
     options: number | { timeout?: number; retry?: number },
   ) => void;
 
-  // One bun test per project. `register` is looked up only when a test is
+  // One bun test per preset. `register` is looked up only when a test is
   // registered: under CI=true, bun errors as soon as `test.only` is read.
   function each(register: () => Register) {
     return (name: string, body: TuiTestBody, o?: TuiTestOptions): void => {
       const to = register();
-      for (const project of projects) {
-        const full = project === undefined ? name : `${name} [${project.name}]`;
-        to(full, run(full, body, project, timeoutOf(o)), opts(o));
+      for (const preset of presets) {
+        const full = preset === undefined ? name : `${name} [${preset.name}]`;
+        to(full, run(full, body, preset, timeoutOf(o)), opts(o));
       }
     };
   }

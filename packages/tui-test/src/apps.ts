@@ -1,4 +1,4 @@
-// Launch presets.
+// Launch helpers: what to run for common kinds of app.
 
 import { resolve } from "node:path";
 import type { AppSpec } from "./launch";

@@ -272,20 +272,20 @@ describe("the app's environment", () => {
   });
 });
 
-describe("projects", () => {
+describe("presets", () => {
   const { test } = defineTui({
     app: sh(`echo "tz=$(date +%Z)"; exec sleep 30`),
     size: { cols: 30, rows: 3 },
-    projects: [
+    presets: [
       { name: "utc" },
       { name: "new-york", env: { TZ: "America/New_York" } },
     ],
   });
 
-  test("each test runs once per project", async ({ term, project }) => {
-    expect(project).toBeDefined();
+  test("each test runs once per preset", async ({ term, preset }) => {
+    expect(preset).toBeDefined();
     await expect(term).toContainText(
-      project?.name === "new-york" ? /tz=E[SD]T/ : "tz=UTC",
+      preset?.name === "new-york" ? /tz=E[SD]T/ : "tz=UTC",
     );
   });
 });

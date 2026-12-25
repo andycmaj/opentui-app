@@ -2,7 +2,7 @@ export {
   defineTui,
   TraceMode,
   type DefineTuiOptions,
-  type Project,
+  type TestPreset,
   type TuiFixtures,
   type TuiTest,
   type TuiTestBody,
