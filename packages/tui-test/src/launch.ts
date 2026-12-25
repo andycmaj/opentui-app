@@ -6,7 +6,7 @@
 // so its very first frame is in the recording.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Server, type ConnectedServer } from "libtmux";
@@ -28,8 +28,10 @@ export interface LaunchOptions {
   readonly size?: Size;
   readonly env?: Readonly<Record<string, string>>;
   readonly unsetEnv?: readonly string[];
-  // Default timeout for waits and assertions.
-  readonly timeout?: number;
+  // tmux options for the test's server, e.g. { "extended-keys": "always" }.
+  readonly tmuxOptions?: Readonly<Record<string, string>>;
+  // How long waits and assertions keep re-checking, in ms. Default 5000.
+  readonly within?: number;
   readonly slowMo?: number;
   // Open a view of the test's terminal: a split next to the current
   // tmux pane when running inside tmux, otherwise an attach command on stderr.
@@ -44,6 +46,25 @@ const PINNED_ENV: Readonly<Record<string, string>> = {
   TZ: "UTC",
   COLORTERM: "truecolor",
 };
+
+// Inherited variables that make output depend on where the test runs:
+// NO_COLOR strips the styles assertions check, and the terminal markers decide
+// which glyphs an app draws (opentui-app picks its modal corners from them).
+// Removed unless the suite sets them in `env`.
+export const UNSET_BY_DEFAULT: readonly string[] = [
+  "NO_COLOR",
+  "FORCE_COLOR",
+  "TERM_PROGRAM",
+  "TERM_PROGRAM_VERSION",
+  "GHOSTTY_RESOURCES_DIR",
+  "GHOSTTY_BIN_DIR",
+  "KITTY_WINDOW_ID",
+  "KITTY_PID",
+  "WEZTERM_PANE",
+  "WEZTERM_EXECUTABLE",
+  "ITERM_SESSION_ID",
+  "TERMINAL_EMULATOR",
+];
 
 const DIR_PREFIX = "tt-";
 const CLOSE_WAIT_MS = 250;
@@ -151,16 +172,24 @@ export function sweepStaleServers(dir: string = tmpdir()): number {
   } catch {
     return 0;
   }
+  const uid = process.getuid?.();
   for (const entry of entries) {
     const match = /^tt-(\d+)-/.exec(entry);
     if (!match || pidAlive(Number(match[1]))) continue;
     const path = join(dir, entry);
-    spawnSync("tmux", ["-S", join(path, "s"), "kill-server"], {
-      stdio: "ignore",
-    });
-    stopNestedServers(path);
-    rmSync(path, { recursive: true, force: true });
-    killed++;
+    // On a shared /tmp another user's directory matches too; it is theirs
+    // to clean, and removing it would fail anyway.
+    try {
+      if (uid !== undefined && statSync(path).uid !== uid) continue;
+      spawnSync("tmux", ["-S", join(path, "s"), "kill-server"], {
+        stdio: "ignore",
+      });
+      stopNestedServers(path);
+      rmSync(path, { recursive: true, force: true });
+      killed++;
+    } catch {
+      // Gone already, or not ours to remove: neither should stop a launch.
+    }
   }
   return killed;
 }
@@ -243,7 +272,7 @@ export async function launch(options: LaunchOptions): Promise<TuiApp> {
     sweepStaleServers();
   }
   const size = options.size ?? { cols: 100, rows: 30 };
-  const trace = new Trace();
+  const trace = new Trace(size);
   // Short on purpose: macOS caps a socket path at 104 bytes.
   const dir = mkdtempSync(join(tmpdir(), `${DIR_PREFIX}${process.pid}-`));
   const logPath = join(dir, "app.log");
@@ -269,6 +298,8 @@ export async function launch(options: LaunchOptions): Promise<TuiApp> {
     // The size is the test's, not a client's: a headed viewer or the
     // control-mode observer attaching must never resize the app.
     await server.cmd("set-option", ["-g", "window-size", "manual"]);
+    for (const [name, value] of Object.entries(options.tmuxOptions ?? {}))
+      await server.cmd("set-option", ["-g", name, value]);
 
     const window = session.activeWindow;
     const pane = session.activePane;
@@ -281,7 +312,7 @@ export async function launch(options: LaunchOptions): Promise<TuiApp> {
       pane,
       size,
       trace,
-      options.timeout ?? 5_000,
+      options.within ?? 5_000,
       options.slowMo,
     );
 
@@ -305,10 +336,17 @@ export async function launch(options: LaunchOptions): Promise<TuiApp> {
       ...app.env,
       ...options.env,
     };
-    const unset = unsetPrefix([
-      ...(app.unsetEnv ?? []),
-      ...(options.unsetEnv ?? []),
-    ]);
+    // `unset` runs in the pane's shell after tmux applied `env`, so a name in
+    // both would end up unset: what the test sets wins.
+    const unset = unsetPrefix(
+      [
+        ...new Set([
+          ...UNSET_BY_DEFAULT,
+          ...(app.unsetEnv ?? []),
+          ...(options.unsetEnv ?? []),
+        ]),
+      ].filter((name) => !(name in env)),
+    );
     // Redirect the shell's stderr first so it covers every command in a
     // compound command line, not just the last one.
     const line = `exec 2>>${shellQuote(logPath)}; ${unset}${commandLine(app.command)}`;

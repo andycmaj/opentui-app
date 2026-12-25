@@ -2,6 +2,7 @@ export {
   defineTui,
   TraceMode,
   type DefineTuiOptions,
+  type Project,
   type TuiFixtures,
   type TuiTest,
   type TuiTestBody,
@@ -9,6 +10,7 @@ export {
 export {
   launch,
   sweepStaleServers,
+  UNSET_BY_DEFAULT,
   TuiApp,
   type AppSpec,
   type LaunchOptions,

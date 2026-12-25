@@ -16,3 +16,14 @@ peach
 1: 0-4 inverse
 2: 0-4 fg=#fab283"
 `;
+
+exports[`input a snapshot right after input shows the input's effect 1`] = `
+"now
+got:now
+
+
+
+
+
+"
+`;

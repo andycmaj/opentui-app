@@ -90,6 +90,12 @@ describe("Locator", () => {
     expect(await root.row(0).text()).toBe(" ┃  Tasks          Detail");
   });
 
+  test("a region clamped to nothing is no match", async () => {
+    expect(await root.row(99).count()).toBe(0);
+    expect(await root.row(99).isVisible()).toBe(false);
+    expect(await root.region({ left: 500 }).count()).toBe(0);
+  });
+
   test("queries chain inside a region", async () => {
     const detail = root.region({ left: 19 });
     expect(await detail.getByText("Wire it").count()).toBe(1);

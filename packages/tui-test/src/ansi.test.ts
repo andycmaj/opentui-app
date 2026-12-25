@@ -33,6 +33,20 @@ describe("applySgr", () => {
     expect(applySgr(on, "")).toEqual(DEFAULT_STYLE);
   });
 
+  test("4:n is an underline style, not extra codes", () => {
+    const red = applySgr(DEFAULT_STYLE, "31");
+    expect(applySgr(red, "4:3")).toEqual({ ...red, underline: true });
+    expect(applySgr(red, "4:2")).toEqual({ ...red, underline: true });
+    expect(applySgr(red, "4:5")).toEqual({ ...red, underline: true });
+    expect(applySgr({ ...red, underline: true }, "4:0")).toEqual(red);
+    expect(applySgr(red, "1;4:3;7")).toEqual({
+      ...red,
+      bold: true,
+      underline: true,
+      inverse: true,
+    });
+  });
+
   test("39 and 49 restore default colors", () => {
     const colored = applySgr(DEFAULT_STYLE, "31;42");
     expect(applySgr(colored, "39;49")).toEqual(DEFAULT_STYLE);

@@ -2,7 +2,9 @@
 
 import { describe, expect, test as plainTest } from "bun:test";
 import {
+  chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -11,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commandApp, defineTui, launch } from "../src";
+import { commandApp, defineTui, launch, sweepStaleServers } from "../src";
 
 function isAlive(pid: number): boolean {
   try {
@@ -66,12 +68,58 @@ describe("input", () => {
     await expect(term).toContainText("got:bye");
   });
 
+  test("an empty paste sends nothing; a large one goes through stdin", async ({
+    term,
+  }) => {
+    await term.paste("");
+    // 20 KB: over tmux's ~16 KB command cap, which set-buffer hits. Short
+    // lines, because a tty in canonical mode drops a line over 1 KB.
+    await term.paste(`${"x".repeat(99)}\n`.repeat(200) + "end");
+    await term.press("Enter");
+    await expect(term).toContainText("got:end");
+  });
+
+  test("a snapshot right after input shows the input's effect", async ({
+    term,
+  }) => {
+    // Quiet for longer than the snapshot's quiet window before the input.
+    await term.waitForIdle({ quietMs: 150 });
+    await term.type("now");
+    await term.press("Enter");
+    await expect(term).toMatchScreenSnapshot();
+  });
+});
+
+describe("resize", () => {
+  const { test } = defineTui({
+    app: sh(`while IFS= read -r l; do echo "size=$(stty size)"; done`),
+    size: { cols: 40, rows: 8 },
+  });
+
   test("resize reaches the app", async ({ term }) => {
     await term.resize({ cols: 30, rows: 5 });
-    await term.type("x");
     await term.press("Enter");
-    await expect(term.row(-1)).toHaveText("");
-    expect((await term.screen()).rows).toBe(5);
+    // From the app's own tty, not from the size the test asked for.
+    await expect(term).toContainText("size=5 30");
+  });
+});
+
+describe("a Screen checks once", () => {
+  const { test } = defineTui({
+    app: sh(String.raw`printf '[1mbold[0m plain
+'; exec sleep 30`),
+    size: { cols: 30, rows: 4 },
+  });
+
+  test("matchers on a captured screen hold without waiting", async ({
+    term,
+  }) => {
+    await expect(term).toContainText("plain");
+    const screen = await term.screen();
+    await expect(screen).toContainText("bold plain");
+    await expect(screen.getByText("bold")).toHaveStyle({ bold: true });
+    await expect(screen.row(99)).not.toBeVisible();
+    await expect(screen.region({ top: 0, height: 1 })).toHaveText("bold plain");
   });
 });
 
@@ -149,6 +197,59 @@ describe("the app's environment", () => {
     },
   );
 
+  plainTest(
+    "env wins over unsetEnv; NO_COLOR and terminal markers are dropped",
+    async () => {
+      const saved = {
+        NO_COLOR: process.env.NO_COLOR,
+        TERM_PROGRAM: process.env.TERM_PROGRAM,
+      };
+      process.env.NO_COLOR = "1";
+      process.env.TERM_PROGRAM = "ghostty";
+      try {
+        const app = await launch({
+          app: commandApp(
+            [
+              "sh",
+              "-c",
+              'echo "set=${TUITEST_SET:-gone} nc=${NO_COLOR:-gone} tp=${TERM_PROGRAM:-gone}"; echo "ek=$(tmux show-options -gv extended-keys)"; exec sleep 30',
+            ],
+            { unsetEnv: ["TUITEST_SET"] },
+          ),
+          env: { TUITEST_SET: "kept" },
+          tmuxOptions: { "extended-keys": "always" },
+        });
+        try {
+          await expect(app.term).toContainText("set=kept nc=gone tp=gone");
+          await expect(app.term).toContainText("ek=always");
+        } finally {
+          await app.close();
+        }
+      } finally {
+        for (const [k, v] of Object.entries(saved)) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      }
+    },
+  );
+
+  plainTest("the startup sweep skips a directory it cannot remove", () => {
+    // A dead run's directory in a parent we may not write to, like another
+    // user's directory in a shared /tmp.
+    const base = mkdtempSync(join(tmpdir(), "tui-test-sweep-"));
+    const locked = join(base, "locked");
+    mkdirSync(join(locked, "tt-99999999-stale"), { recursive: true });
+    chmodSync(locked, 0o555);
+    try {
+      expect(() => sweepStaleServers(locked)).not.toThrow();
+      expect(existsSync(join(locked, "tt-99999999-stale"))).toBe(true);
+    } finally {
+      chmodSync(locked, 0o755);
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   plainTest("unsetEnv removes what the app would inherit", async () => {
     process.env.TUITEST_INHERITED = "leaked";
     try {
@@ -171,8 +272,49 @@ describe("the app's environment", () => {
   });
 });
 
+describe("projects", () => {
+  const { test } = defineTui({
+    app: sh(`echo "tz=$(date +%Z)"; exec sleep 30`),
+    size: { cols: 30, rows: 3 },
+    projects: [
+      { name: "utc" },
+      { name: "new-york", env: { TZ: "America/New_York" } },
+    ],
+  });
+
+  test("each test runs once per project", async ({ term, project }) => {
+    expect(project).toBeDefined();
+    await expect(term).toContainText(
+      project?.name === "new-york" ? /tz=E[SD]T/ : "tz=UTC",
+    );
+  });
+});
+
 describe("failure artifacts", () => {
   const { test } = defineTui({ app: sh("exec sleep 30") });
+
+  test("assertions with nothing to judge fail both ways; a Screen does not wait", async () => {
+    const out = mkdtempSync(join(tmpdir(), "tui-test-matchers-"));
+    try {
+      const run = Bun.spawnSync(
+        [process.execPath, "test", "./test/fixtures/matchers.fixture.ts"],
+        {
+          cwd: join(import.meta.dir, ".."),
+          env: { ...process.env, TUITEST_FIXTURE_OUT: out },
+        },
+      );
+      const output = run.stderr.toString() + run.stdout.toString();
+      expect(output).toContain("(fail) toHaveStyle on a blank row");
+      expect(output).toContain("Received: 1 matches with no drawn cells");
+      expect(output).toContain("(fail) not.toHaveStyle before the text exists");
+      expect(output).toContain("Received: no matches");
+      expect(output).toContain("(fail) a Screen does not wait");
+      expect(output).toContain("Checked once (a Screen does not wait)");
+      expect(output).toContain(" 0 pass");
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
 
   test("a failing test writes its screen, trace, recording and app log", async () => {
     const out = mkdtempSync(join(tmpdir(), "tui-test-artifacts-"));
@@ -230,6 +372,30 @@ describe("failure artifacts", () => {
       );
       for (const kind of ["action", "assert", "screen", "tmux"])
         expect(kinds.has(kind)).toBe(true);
+
+      // Two tests named alike, in different describe blocks.
+      for (const name of ["same-name", "same-name-2"]) {
+        expect(
+          readFileSync(join(out, fileDir, name, "error.txt"), "utf8"),
+        ).toContain(name === "same-name" ? '"first"' : '"second"');
+      }
+
+      // A hung body: failed by its own deadline, artifacts written, and the
+      // recording starts at the launch size and then resizes.
+      const hung = join(out, fileDir, "hangs-after-a-resize");
+      expect(readFileSync(join(hung, "error.txt"), "utf8")).toContain(
+        "did not finish within 1500ms",
+      );
+      const hungCast = readFileSync(join(hung, "recording.cast"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line): unknown => JSON.parse(line));
+      expect(hungCast[0]).toMatchObject({ width: 40, height: 6 });
+      expect(hungCast.slice(1)).toContainEqual([
+        expect.any(Number),
+        "r",
+        "30x4",
+      ]);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

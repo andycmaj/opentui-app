@@ -18,7 +18,8 @@ export interface Size {
 }
 
 export interface WaitOptions {
-  readonly timeout?: number;
+  // How long to keep re-checking, in ms. Default: the suite's `within`.
+  readonly within?: number;
 }
 
 export interface WaitResult<T> {
@@ -62,6 +63,9 @@ export class Terminal {
   // Bumped on every pane write the event stream reports.
   private version = 0;
   private lastOutputAt = performance.now();
+  // When the test last sent input. Quiet counts from the later of the two,
+  // so a screen read right after a key press is not the one before it.
+  private lastInputAt = 0;
   private wakers: (() => void)[] = [];
   private lastReadAt = 0;
   private _size: Size;
@@ -73,7 +77,7 @@ export class Terminal {
     readonly pane: Pane,
     size: Size,
     readonly trace: Trace,
-    readonly defaultTimeout: number,
+    readonly defaultWithin: number,
     private readonly slowMo: number = 0,
   ) {
     this._size = size;
@@ -152,8 +156,8 @@ export class Terminal {
     evaluate: (state: S) => T | undefined,
     options: WaitOptions = {},
   ): Promise<PollResult<S, T>> {
-    const timeout = options.timeout ?? this.defaultTimeout;
-    const deadline = performance.now() + timeout;
+    const within = options.within ?? this.defaultWithin;
+    const deadline = performance.now() + within;
     let captures = 0;
     for (;;) {
       const sinceLast = performance.now() - this.lastReadAt;
@@ -173,37 +177,44 @@ export class Terminal {
     }
   }
 
-  // Resolves once the app has written nothing for `quietMs`.
+  // Resolves once the app has written nothing for `quietMs`, counted from its
+  // last write or the test's last input, whichever is later.
   async waitForIdle(
-    options: { quietMs?: number; timeout?: number } = {},
+    options: { quietMs?: number; within?: number } = {},
   ): Promise<void> {
     const quietMs = options.quietMs ?? 50;
-    const deadline =
-      performance.now() + (options.timeout ?? this.defaultTimeout);
+    const deadline = performance.now() + (options.within ?? this.defaultWithin);
     for (;;) {
-      const quietFor = performance.now() - this.lastOutputAt;
+      const quietFor =
+        performance.now() - Math.max(this.lastOutputAt, this.lastInputAt);
       if (quietFor >= quietMs) return;
       if (performance.now() >= deadline) {
         throw new Error(
-          `terminal never went quiet for ${quietMs}ms within the timeout`,
+          `the terminal never went quiet for ${quietMs}ms within ${options.within ?? this.defaultWithin}ms`,
         );
       }
       await Bun.sleep(Math.max(1, quietMs - quietFor));
     }
   }
 
-  // A screen that has stopped changing: quiet, then two equal captures.
+  // A screen that has stopped changing: quiet, then two equal captures. A
+  // screen still changing at the deadline is an error, not a result: a
+  // snapshot of it would record a half-drawn frame.
   async stableScreen(options: WaitOptions = {}): Promise<Screen> {
-    const timeout = options.timeout ?? this.defaultTimeout;
-    const deadline = performance.now() + timeout;
+    const within = options.within ?? this.defaultWithin;
+    const deadline = performance.now() + within;
     let previous: Screen | undefined;
     for (;;) {
       await this.waitForIdle({
-        timeout: Math.max(1, deadline - performance.now()),
+        within: Math.max(1, deadline - performance.now()),
       });
       const screen = await this.screen();
       if (previous?.equals(screen)) return screen;
-      if (performance.now() >= deadline) return screen;
+      if (performance.now() >= deadline) {
+        throw new Error(
+          `the screen never held still for two captures within ${within}ms. Last screen:\n${screen.render()}`,
+        );
+      }
       previous = screen;
     }
   }
@@ -238,8 +249,10 @@ export class Terminal {
     run: () => Promise<void>,
   ): Promise<void> {
     const started = performance.now();
+    this.lastInputAt = started;
     try {
       await run();
+      this.lastInputAt = performance.now();
       this.trace.action(name, args, started);
     } catch (error) {
       this.trace.action(name, args, started, error);
@@ -275,19 +288,28 @@ export class Terminal {
   }
 
   // Bracketed paste when the app asked for it (tmux adds the brackets only if
-  // the app enabled the mode), plain input otherwise.
+  // the app enabled the mode), plain input otherwise. `loadBuffer` feeds tmux
+  // through stdin: `set-buffer` puts the text in the command, which tmux caps
+  // at about 16 KB. An empty paste sends nothing, as in a real terminal; tmux
+  // would store no buffer for it.
   async paste(text: string): Promise<void> {
-    await this.act("paste", [text], async () => {
-      const name = `tui-test-${Date.now().toString(36)}`;
-      await this.server.setBuffer(name, text);
-      await this.pane.cmd("paste-buffer", ["-p", "-d", "-b", name]);
-    });
+    await this.act(
+      "paste",
+      [text.length > 200 ? `${text.slice(0, 200)}…` : text],
+      async () => {
+        if (text === "") return;
+        const name = `tui-test-${Date.now().toString(36)}`;
+        await this.server.loadBuffer(name, text);
+        await this.pane.cmd("paste-buffer", ["-p", "-d", "-b", name]);
+      },
+    );
   }
 
   async resize(size: Size): Promise<void> {
     await this.act("resize", [size], async () => {
       await this.window.resize({ width: size.cols, height: size.rows });
       this._size = size;
+      this.trace.resize(size.cols, size.rows);
     });
   }
 
@@ -295,7 +317,7 @@ export class Terminal {
   // screen can still be read.
   async exited(options: WaitOptions = {}): Promise<ExitStatus> {
     const exit = await this.pane.waitForExit({
-      timeoutMs: options.timeout ?? this.defaultTimeout,
+      timeoutMs: options.within ?? this.defaultWithin,
     });
     return {
       exitCode: exit.exitCode ?? null,

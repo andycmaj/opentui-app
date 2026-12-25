@@ -1,15 +1,17 @@
-// Auto-waiting matchers for bun's `expect`.
+// Matchers for bun's `expect`.
 //
-// Each one re-checks against fresh captures until it holds or the timeout
-// passes, so a test never sleeps to give the app time. `.not` waits for the
-// condition to stop holding. All of them are async: `await expect(...)`.
+// On `term` or a locator from it, each one re-checks against fresh captures
+// until it holds or `within` passes, so a test never sleeps to give the app
+// time. `.not` waits for the condition to stop holding. On a Screen (one
+// capture, `await term.screen()`) or a locator from it, they check once: that
+// is for what must already be true. All of them are async: `await expect(...)`.
 
 import { expect } from "bun:test";
 import { Locator } from "./locator";
 import {
   describePattern,
   matchesPattern,
-  type Screen,
+  Screen,
   type TextPattern,
 } from "./screen";
 import {
@@ -53,19 +55,25 @@ declare module "bun:test" {
   }
 }
 
+// `term` is absent for a Screen: there is nothing to wait on.
 interface Target {
-  readonly term: Terminal;
+  readonly term: Terminal | undefined;
   readonly locator: Locator;
 }
 
 function targetOf(received: unknown, matcher: string): Target {
   if (received instanceof Terminal)
     return { term: received, locator: received.locator() };
-  if (received instanceof Locator && received.source instanceof Terminal) {
-    return { term: received.source, locator: received };
+  if (received instanceof Screen)
+    return { term: undefined, locator: received.locator() };
+  if (received instanceof Locator) {
+    if (received.source instanceof Terminal)
+      return { term: received.source, locator: received };
+    if (received.source instanceof Screen)
+      return { term: undefined, locator: received };
   }
   throw new TypeError(
-    `${matcher} expects a Terminal or a Locator from tui-test, got ${String(received)}`,
+    `${matcher} expects a Terminal, a Screen or a Locator from tui-test, got ${String(received)}`,
   );
 }
 
@@ -80,6 +88,9 @@ const VERBS: Readonly<Record<string, string>> = {
 interface Check {
   readonly pass: boolean;
   readonly actual: string;
+  // False when there was nothing to judge (no match yet): neither the
+  // assertion nor its `.not` holds, so the wait goes on.
+  readonly decided?: boolean;
 }
 
 interface Outcome {
@@ -96,32 +107,52 @@ async function retry(
   check: (screen: Screen, locator: Locator) => Check,
 ): Promise<Outcome> {
   const { term, locator } = targetOf(received, matcher);
+  const holds = (c: Check): boolean => c.decided !== false && c.pass !== isNot;
+  const describe = (): string =>
+    `Expected ${locator.description} ${isNot ? "not " : ""}${VERBS[matcher] ?? matcher}${expected === "" ? "" : ` ${expected}`}`;
+
+  if (term === undefined) {
+    const screen = await locator.source.screen();
+    const c = check(screen, locator);
+    return {
+      // Undecided fails both ways: bun inverts `pass` for `.not`.
+      pass: c.decided === false ? isNot : c.pass,
+      message: () =>
+        [
+          describe(),
+          `Received: ${c.actual}`,
+          "Checked once (a Screen does not wait). Screen:",
+          screen.render(),
+        ].join("\n"),
+    };
+  }
+
   const started = performance.now();
-  const timeout = options?.timeout ?? term.defaultTimeout;
+  const within = options?.within ?? term.defaultWithin;
   const result = await term.waitFor(
     (screen) => {
       const c = check(screen, locator);
-      return c.pass !== isNot ? c : undefined;
+      return holds(c) ? c : undefined;
     },
-    { timeout },
+    { within },
   );
   const final = result.value ?? check(result.screen, locator);
   term.trace.assert({
     matcher,
     target: locator.description,
     expected,
-    pass: final.pass !== isNot,
+    pass: holds(final),
     negated: isNot,
     durationMs: Math.round(performance.now() - started),
     captures: result.captures,
   });
   return {
-    pass: final.pass,
+    pass: final.decided === false ? isNot : final.pass,
     message: () =>
       [
-        `Expected ${locator.description} ${isNot ? "not " : ""}${VERBS[matcher] ?? matcher}${expected === "" ? "" : ` ${expected}`}`,
+        describe(),
         `Received: ${final.actual}`,
-        `Waited ${timeout}ms (${result.captures} captures). Last screen:`,
+        `Waited ${within}ms (${result.captures} captures). Last screen:`,
         result.screen.render(),
       ].join("\n"),
   };
@@ -230,21 +261,35 @@ export function installMatchers(): void {
         options,
         (screen, loc) => {
           const matches = loc.resolve(screen);
-          if (matches.length === 0)
-            return { pass: false, actual: "no matches" };
+          let cells = 0;
           for (const match of matches) {
-            for (const cell of screen.cellsIn(match).flat()) {
-              if (!styleMatches(cell.style, spec)) {
-                return {
-                  pass: false,
-                  actual: `${JSON.stringify(cell.grapheme)} at row ${match.top} col ${cell.col} is ${describeStyle(cell.style)}`,
-                };
+            const rows = screen.cellsIn(match);
+            for (const [i, row] of rows.entries()) {
+              for (const cell of row) {
+                cells++;
+                if (!styleMatches(cell.style, spec)) {
+                  return {
+                    pass: false,
+                    actual: `${JSON.stringify(cell.grapheme)} at row ${match.top + i} col ${cell.col} is ${describeStyle(cell.style)}`,
+                  };
+                }
               }
             }
           }
+          // No cells (no match, or a blank area) proves nothing either way.
+          if (cells === 0) {
+            return {
+              pass: false,
+              decided: false,
+              actual:
+                matches.length === 0
+                  ? "no matches"
+                  : `${matches.length} matches with no drawn cells`,
+            };
+          }
           return {
             pass: true,
-            actual: `${matches.length} matches, all ${describeSpec(spec)}`,
+            actual: `${matches.length} matches, ${cells} cells, all ${describeSpec(spec)}`,
           };
         },
       );
@@ -265,11 +310,11 @@ export function installMatchers(): void {
         c.col === want.col &&
         (want.visible === undefined || c.visible === want.visible);
       const started = performance.now();
-      const timeout = options?.timeout ?? term.defaultTimeout;
+      const within = options?.within ?? term.defaultWithin;
       const result = await term.poll(
         () => term.cursor(),
         (c) => (holds(c) !== isNot ? c : undefined),
-        { timeout },
+        { within },
       );
       const cursor = result.state;
       const expected = `row ${want.row} col ${want.col}${want.visible === undefined ? "" : want.visible ? " (shown)" : " (hidden)"}`;
@@ -289,7 +334,7 @@ export function installMatchers(): void {
           [
             `Expected the cursor ${isNot ? "not " : ""}at ${expected}`,
             `Received: row ${cursor.row} col ${cursor.col} (${cursor.visible ? "shown" : "hidden"})`,
-            `Waited ${timeout}ms (${result.captures} reads). Screen:`,
+            `Waited ${within}ms (${result.captures} reads). Screen:`,
             screen.render(),
           ].join("\n"),
       };
@@ -297,7 +342,12 @@ export function installMatchers(): void {
 
     async toMatchScreenSnapshot(received: unknown, options?: SnapshotOptions) {
       const { term, locator } = targetOf(received, "toMatchScreenSnapshot");
-      const screen = await term.stableScreen(options);
+      // On `term`, wait until the screen holds still (and has had a moment
+      // after the last input); a Screen is compared as captured.
+      const screen =
+        term === undefined
+          ? await locator.source.screen()
+          : await term.stableScreen(options);
       let text = applyMask(locator.textIn(screen), options?.mask ?? []);
       if (options?.styles === true) {
         const layers = locator.resolve(screen).map((m) => screen.styleLayer(m));

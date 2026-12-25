@@ -43,4 +43,10 @@ describe("toTmuxKey", () => {
     expect(() => toTmuxKey("Hyper+x")).toThrow(UnknownKeyError);
     expect(() => toTmuxKey("Control+Foo")).toThrow(UnknownKeyError);
   });
+
+  test("Shift on a digit or punctuation is refused, not dropped", () => {
+    expect(() => toTmuxKey("Shift+1")).toThrow(/letters only/);
+    expect(() => toTmuxKey("Shift+/")).toThrow(UnknownKeyError);
+    expect(() => toTmuxKey("Control+Shift+1")).toThrow(UnknownKeyError);
+  });
 });

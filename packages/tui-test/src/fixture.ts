@@ -16,7 +16,7 @@ import { join, relative } from "node:path";
 import type { Server } from "libtmux";
 import { launch, type LaunchOptions, type TuiApp } from "./launch";
 import { installMatchers } from "./matchers";
-import type { Terminal } from "./terminal";
+import type { Size, Terminal } from "./terminal";
 
 const HEADED_SLOWMO_MS = 300;
 
@@ -24,6 +24,8 @@ export interface TuiFixtures {
   readonly term: Terminal;
   readonly app: TuiApp;
   readonly server: Server;
+  // The project this run belongs to, when the suite has projects.
+  readonly project: Project | undefined;
 }
 
 export const TraceMode = {
@@ -33,7 +35,20 @@ export const TraceMode = {
 } as const;
 export type TraceMode = (typeof TraceMode)[keyof typeof TraceMode];
 
+// One environment the suite runs in. With projects, each test runs once per
+// project, named "<test> [<project>]", and its snapshots are kept per project.
+// Use them to run the same tests with a real time zone, the kitty keyboard
+// protocol, a terminal's markers, or another size.
+export interface Project {
+  readonly name: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly unsetEnv?: readonly string[];
+  readonly tmuxOptions?: Readonly<Record<string, string>>;
+  readonly size?: Size;
+}
+
 export interface DefineTuiOptions extends LaunchOptions {
+  readonly projects?: readonly Project[];
   // Where failure artifacts go. Default: <cwd>/test-results.
   readonly outputDir?: string;
   readonly trace?: TraceMode;
@@ -104,10 +119,7 @@ async function writeArtifacts(
   const writes: [string, () => Promise<string>][] = [
     ["screen.txt", async () => (await term.screen()).render() + "\n"],
     ["screen.ansi", async () => (await term.ansi()) + "\n"],
-    [
-      "recording.cast",
-      async () => app.trace.asciicast(term.size.cols, term.size.rows),
-    ],
+    ["recording.cast", async () => app.trace.asciicast()],
     ["trace.json", async () => JSON.stringify(app.trace.events, null, 1)],
   ];
   if (failure !== undefined)
@@ -126,6 +138,75 @@ function annotate(failure: unknown, note: string): void {
   if (failure instanceof Error) failure.message += `\n\n${note}`;
 }
 
+// Registrations per test name in each file, across every defineTui call, so
+// two tests with the same name (in different describe blocks) get their own
+// artifact directories and retry counts.
+const registrations = new Map<string, number>();
+const attempts = new Map<string, number>();
+
+function launchOptionsFor(
+  options: DefineTuiOptions,
+  project: Project | undefined,
+): LaunchOptions {
+  if (project === undefined) return options;
+  return {
+    ...options,
+    env: { ...options.env, ...project.env },
+    unsetEnv: [...(options.unsetEnv ?? []), ...(project.unsetEnv ?? [])],
+    tmuxOptions: { ...options.tmuxOptions, ...project.tmuxOptions },
+    ...(project.size === undefined ? {} : { size: project.size }),
+  };
+}
+
+function slowMoFor(
+  options: DefineTuiOptions,
+  headed: boolean,
+): number | undefined {
+  // Set, even to 0, the variable wins; watching a test that runs at full
+  // speed shows nothing but the end, so headed runs slow down otherwise.
+  const fromEnv = process.env.TUITEST_SLOWMO;
+  if (fromEnv !== undefined && fromEnv.trim() !== "") return Number(fromEnv);
+  return options.slowMo ?? (headed ? HEADED_SLOWMO_MS : undefined);
+}
+
+// bun fails a test at its timeout but does not stop the body, so a hung step
+// would leave no artifacts and no cleanup. The body gets a deadline a little
+// inside bun's, and the rest is kept for writing artifacts and closing.
+function bodyDeadline(testTimeout: number): number {
+  return testTimeout - Math.min(3_000, Math.max(500, testTimeout * 0.1));
+}
+
+class BodyTimeout extends Error {
+  constructor(ms: number, testTimeout: number) {
+    super(
+      `the test body did not finish within ${ms}ms (the test timeout is ${testTimeout}ms; the rest is kept for artifacts and cleanup)`,
+    );
+    this.name = "BodyTimeout";
+  }
+}
+
+async function runBody(
+  body: TuiTestBody,
+  app: TuiApp,
+  project: Project | undefined,
+  ms: number,
+  testTimeout: number,
+): Promise<void> {
+  const running = body({ term: app.term, app, server: app.server, project });
+  // After a timeout the body keeps going against a closed app; its errors
+  // then belong to no test.
+  running.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new BodyTimeout(ms, testTimeout)), ms);
+  });
+  try {
+    await Promise.race([running, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
   installMatchers();
   const file = callerFile();
@@ -133,29 +214,42 @@ export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
   const fileSlug =
     file === undefined ? "tests" : slug(relative(process.cwd(), file), 120);
   const testTimeout = options.testTimeout ?? 30_000;
-  const attempts = new Map<string, number>();
+  const projects: readonly (Project | undefined)[] =
+    options.projects === undefined || options.projects.length === 0
+      ? [undefined]
+      : options.projects;
 
-  function run(name: string, body: TuiTestBody): () => Promise<void> {
+  function timeoutOf(o: TuiTestOptions | undefined): number {
+    if (typeof o === "number") return o;
+    return o?.timeout ?? testTimeout;
+  }
+
+  function run(
+    name: string,
+    body: TuiTestBody,
+    project: Project | undefined,
+    timeout: number,
+  ): () => Promise<void> {
+    const key = `${fileSlug}\0${name}`;
+    const nth = (registrations.get(key) ?? 0) + 1;
+    registrations.set(key, nth);
+    const dirName = `${slug(name)}${nth > 1 ? `-${nth}` : ""}`;
+    const id = `${fileSlug}/${dirName}`;
     return async () => {
-      const attempt = attempts.get(name) ?? 0;
-      attempts.set(name, attempt + 1);
+      const attempt = attempts.get(id) ?? 0;
+      attempts.set(id, attempt + 1);
       const headed =
         process.env.TUITEST_HEADED === "1" || options.headed === true;
-      // Watching a test that runs at full speed shows nothing but the end;
-      // headed runs slow down unless told otherwise.
-      const slowMo =
-        Number(process.env.TUITEST_SLOWMO ?? "") ||
-        options.slowMo ||
-        (headed ? HEADED_SLOWMO_MS : undefined);
+      const slowMo = slowMoFor(options, headed);
       const app = await launch({
-        ...options,
+        ...launchOptionsFor(options, project),
         headed,
         ...(slowMo === undefined ? {} : { slowMo }),
       });
       let failure: unknown;
       let failed = false;
       try {
-        await body({ term: app.term, app, server: app.server });
+        await runBody(body, app, project, bodyDeadline(timeout), timeout);
       } catch (error) {
         failure = error;
         failed = true;
@@ -170,7 +264,7 @@ export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
         const dir = join(
           outputRoot,
           fileSlug,
-          `${slug(name)}${attempt > 0 ? `-retry${attempt}` : ""}`,
+          `${dirName}${attempt > 0 ? `-retry${attempt}` : ""}`,
         );
         try {
           await writeArtifacts(app, dir, failed ? failure : undefined);
@@ -198,37 +292,40 @@ export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
   }
 
   function opts(
-    options?: TuiTestOptions,
+    o?: TuiTestOptions,
   ): number | { timeout?: number; retry?: number } {
-    if (options === undefined) return testTimeout;
-    if (typeof options === "number") return options;
-    return { timeout: testTimeout, ...options };
+    if (o === undefined) return testTimeout;
+    if (typeof o === "number") return o;
+    return { timeout: testTimeout, ...o };
   }
 
-  const test: TuiTest = Object.assign(
-    (name: string, body: TuiTestBody, o?: TuiTestOptions) =>
-      bunTest(name, run(name, body), opts(o)),
-    {
-      only: (name: string, body: TuiTestBody, o?: TuiTestOptions) =>
-        bunTest.only(name, run(name, body), opts(o)),
-      skip: (name: string, body: TuiTestBody, o?: TuiTestOptions) =>
-        bunTest.skip(name, run(name, body), opts(o)),
-      todo: (name: string, body?: TuiTestBody, o?: TuiTestOptions) =>
-        body === undefined
-          ? bunTest.todo(name, () => {})
-          : bunTest.todo(name, run(name, body), opts(o)),
-      concurrent: (name: string, body: TuiTestBody, o?: TuiTestOptions) =>
-        bunTest.concurrent(name, run(name, body), opts(o)),
-      if:
-        (condition: boolean) =>
-        (name: string, body: TuiTestBody, o?: TuiTestOptions) =>
-          bunTest.if(condition)(name, run(name, body), opts(o)),
-      skipIf:
-        (condition: boolean) =>
-        (name: string, body: TuiTestBody, o?: TuiTestOptions) =>
-          bunTest.skipIf(condition)(name, run(name, body), opts(o)),
-    },
-  );
+  type Register = (
+    name: string,
+    fn: () => Promise<void>,
+    options: number | { timeout?: number; retry?: number },
+  ) => void;
+
+  // One bun test per project.
+  function each(register: Register) {
+    return (name: string, body: TuiTestBody, o?: TuiTestOptions): void => {
+      for (const project of projects) {
+        const full = project === undefined ? name : `${name} [${project.name}]`;
+        register(full, run(full, body, project, timeoutOf(o)), opts(o));
+      }
+    };
+  }
+
+  const test: TuiTest = Object.assign(each(bunTest), {
+    only: each(bunTest.only),
+    skip: each(bunTest.skip),
+    todo: (name: string, body?: TuiTestBody, o?: TuiTestOptions) =>
+      body === undefined
+        ? bunTest.todo(name, () => {})
+        : each(bunTest.todo)(name, body, o),
+    concurrent: each(bunTest.concurrent),
+    if: (condition: boolean) => each(bunTest.if(condition)),
+    skipIf: (condition: boolean) => each(bunTest.skipIf(condition)),
+  });
 
   return { test };
 }

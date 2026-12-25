@@ -13,6 +13,9 @@ import {
   type Style,
   type StyleSpec,
 } from "./ansi";
+// A cycle with locator.ts, which is safe: each side uses the other only
+// inside functions, never while the module loads.
+import { Locator, type RegionSpec } from "./locator";
 
 export interface Rect {
   readonly top: number;
@@ -221,6 +224,33 @@ export class Screen {
       if (runs.length > 0) out.push(`${rect.top + i}: ${runs.join(" | ")}`);
     });
     return out.join("\n");
+  }
+
+  // Queries over this one capture. Matchers on them check once and do not
+  // wait: use them for what must already be true, such as a screen captured
+  // after a wait, or a screen kept to compare with a later one.
+  async screen(): Promise<Screen> {
+    return this;
+  }
+
+  locator(): Locator {
+    return Locator.root(this);
+  }
+
+  getByText(pattern: TextPattern): Locator {
+    return this.locator().getByText(pattern);
+  }
+
+  getByStyle(spec: StyleSpec): Locator {
+    return this.locator().getByStyle(spec);
+  }
+
+  region(spec: RegionSpec): Locator {
+    return this.locator().region(spec);
+  }
+
+  row(index: number): Locator {
+    return this.locator().row(index);
   }
 
   get full(): Rect {

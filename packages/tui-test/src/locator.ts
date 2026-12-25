@@ -90,9 +90,12 @@ export class Locator {
 
   region(spec: RegionSpec): Locator {
     return this.child(describeRegion(spec), (screen) =>
-      this.query(screen).map((area) => {
+      // A region clamped to nothing (row(99) on a 30-row screen) is no match,
+      // so toBeVisible and count() see it as absent.
+      this.query(screen).flatMap((area) => {
         const rect = subRect(area, spec);
-        return { ...rect, text: screen.text(rect) };
+        if (rect.width === 0 || rect.height === 0) return [];
+        return [{ ...rect, text: screen.text(rect) }];
       }),
     );
   }

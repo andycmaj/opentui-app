@@ -1,18 +1,22 @@
 # tui-test: Playwright-style end-to-end tests for terminal UIs
 
-Status: design, no code yet (AUG-0095). Built on `libtmux` 0.1.2 (libtmux-ts)
-and `bun test` 1.4.4, with tmux 3.8. Each "verified" claim below was checked
-with a throwaway probe against those versions; the rest are marked as
-assumptions or open questions.
+Status (RIKER-0095): phase 1 and most of phase 2 are built, in
+`packages/tui-test`. That covers `defineTui`, the locators and matchers,
+snapshots, style queries, the cursor, headed mode, projects and failure
+artifacts. Not built yet: `.each`, `toHaveExited`, `perfTest`,
+`launch({ profile })`, the perf probe, `mouse` and `tui-test report`. They are
+marked "planned" where they appear. Built on `libtmux` 0.1.2 (libtmux-ts),
+`bun test` 1.4.4 and tmux 3.8. Each "verified" claim below was checked with a
+probe or a test against those versions.
 
 ## Why
 
 Today our TUIs are tested in two ways. Pure logic gets unit tests. The UI
 gets checked by hand with `tmux capture-pane` (see AGENTS.md "Verify"), or by
-ad-hoc helpers such as aug's `test/mux-tmux.test.ts`, which polls with
+ad-hoc helpers such as Riker's `test/mux-tmux.test.ts`, which polls with
 `Bun.sleep(50)` loops. We want what Playwright gives web apps: start the real
-app in a real terminal, drive it with keys, and wait on assertions instead of
-sleeping. When a test fails we want to see what the screen showed. We also
+app in a real terminal and drive it with keys. An assertion waits where the
+app answers asynchronously, and checks once where nothing is pending. When a test fails we want to see what the screen showed. We also
 want performance budgets on the same harness.
 
 ## What it looks like to a test author
@@ -25,7 +29,12 @@ import { defineTui, opentuiApp } from "@andycmaj/tui-test";
 const { test } = defineTui({
   app: opentuiApp({ cwd: "apps/example", entry: "./src/index.tsx" }),
   size: { cols: 100, rows: 30 },
-  env: { TZ: "UTC" },
+  // Each test runs once per project. The default is one pinned environment.
+  projects: [
+    { name: "utc" },
+    { name: "new-york", env: { TZ: "America/New_York" } },
+    { name: "kitty-keys", tmuxOptions: { "extended-keys": "always" } },
+  ],
 });
 
 test("j moves the cursor and the detail pane follows", async ({ term }) => {
@@ -53,7 +62,7 @@ test("paste into the palette", async ({ term }) => {
   await term.press(":");
   await term.paste("toast hello"); // bracketed paste
   await term.press("Enter");
-  await expect(term.getByText("hello")).toBeVisible({ timeout: 2_000 });
+  await expect(term.getByText("hello")).toBeVisible({ within: 2_000 });
 });
 ```
 
@@ -61,16 +70,16 @@ test("paste into the palette", async ({ term }) => {
 
 `term` (one per test) has these actions:
 
-| Call                                       | Does                                                                                        | libtmux under it                                                                                                             |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `press("Control+c" \| "j" \| "Shift+Tab")` | one key or chord, Playwright key names mapped to tmux names (`C-c`, `BTab`, `Escape`, `Up`) | `pane.sendKeys(k, { enter: false })`                                                                                         |
-| `type("text", { delayMs? })`               | literal text, optional per-key delay                                                        | `sendKeys(t, { literal: true, enter: false })`                                                                               |
-| `paste("text")`                            | bracketed paste                                                                             | `server.setBuffer` + `pane.cmd("paste-buffer", "-p", ...)`. `Pane.pasteBuffer` does not pass `-p`, so we call `cmd` directly |
-| `resize({ cols, rows })`                   | resize the window; the app gets SIGWINCH                                                    | `window.resize({ width, height })`, verified detached                                                                        |
-| `mouse.click(x, y)` (phase 4)              | writes SGR mouse bytes literally                                                            | `sendKeys("\x1b[<0;x;yM", { literal: true })`                                                                                |
-| `screen()`                                 | immutable `Screen` now                                                                      | `pane.capture()`, plus `capture({ escapeSequences: true })` for styles and `#{cursor_x},#{cursor_y}`                         |
-| `waitForIdle({ quietMs })`                 | no output for `quietMs`                                                                     | control-mode `%output` events                                                                                                |
-| `app.exited()`                             | exit code                                                                                   | `pane.waitForExit` (tmux 3.8)                                                                                                |
+| Call                                       | Does                                                                                        | libtmux under it                                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `press("Control+c" \| "j" \| "Shift+Tab")` | one key or chord, Playwright key names mapped to tmux names (`C-c`, `BTab`, `Escape`, `Up`) | `pane.sendKeys(k, { enter: false })`                                                                 |
+| `type("text", { delayMs? })`               | literal text, optional per-key delay                                                        | `sendKeys(t, { literal: true, enter: false })`                                                       |
+| `paste("text")`                            | bracketed paste; an empty paste sends nothing                                               | `server.loadBuffer` (stdin, so no ~16 KB command cap) + `pane.cmd("paste-buffer", "-p", ...)`        |
+| `resize({ cols, rows })`                   | resize the window; the app gets SIGWINCH                                                    | `window.resize({ width, height })`, verified detached                                                |
+| `mouse.click(x, y)` (planned, phase 4)     | writes SGR mouse bytes literally                                                            | `sendKeys("\x1b[<0;x;yM", { literal: true })`                                                        |
+| `screen()`                                 | immutable `Screen` now                                                                      | `pane.capture()`, plus `capture({ escapeSequences: true })` for styles and `#{cursor_x},#{cursor_y}` |
+| `waitForIdle({ quietMs })`                 | no output for `quietMs` since the later of the last output and the last input               | control-mode `%output` events                                                                        |
+| `term.exited()`                            | exit code                                                                                   | `pane.waitForExit` (tmux 3.8)                                                                        |
 
 **Locators** are lazy, the way Playwright's are. A locator stores a query and
 runs it again on every fresh capture:
@@ -78,25 +87,39 @@ runs it again on every fresh capture:
 - `getByText(string | RegExp)` returns the matching cells (row, col, width).
   `.nth(i)`, `.count()`, `.first()`.
 - `row(n)` (negative counts from the bottom), `region({ top, left, width, height })`.
+  A region clamped to zero size, such as `row(99)` on a 30-row screen, is no
+  match.
 - `within(locator)` chains a query inside another. Example:
   `term.region(...).getByText(...)`.
-- `getByStyle({ inverse?, bold?, fg?, bg? })` (phase 2). This matters for
+- `getByStyle({ inverse?, bold?, fg?, bg? })`. This matters for
   OpenTUI, where the selected row and the focused pane are often shown only by
   color. It works by parsing SGR codes from `capture -e`.
 - `boxTitled("Tasks")` is an open question. It would be a heuristic that finds
   a box-drawing border with a title.
 
-**Matchers** are registered with `expect.extend` and are all auto-waiting:
-`toContainText`, `toHaveText` (exact, after trimming), `toBeVisible`,
-`toHaveCount`, `toHaveStyle`, `toHaveCursorAt`, `toMatchScreenSnapshot`, and
-`toHaveExited(code?)`. Each one takes `{ timeout }`. `.not` waits for the
-condition to become false; we read `this.isNot`, which bun supports
-(verified).
+**Matchers** are registered with `expect.extend`: `toContainText`,
+`toHaveText` (exact, after trimming), `toBeVisible`, `toHaveCount`,
+`toHaveStyle`, `toHaveCursorAt`, `toMatchScreenSnapshot`, and (planned)
+`toHaveExited(code?)`. Where they wait depends on what they get:
+
+- On `term` or a locator from it, a matcher waits. Input makes the screen
+  change later, so it re-checks until the condition holds or `{ within }`
+  (ms, default 5000) passes. `.not` waits for the condition to become false.
+  We read `this.isNot`, which bun supports (verified).
+- On a `Screen` (`await term.screen()`) or a locator from it, a matcher
+  checks once and fails at once. Use it for what must already be true, such
+  as a screen kept to compare with a later one.
+- A check with nothing to judge, such as `toHaveStyle` with no match or only
+  blank cells, holds neither way. `.not.toHaveStyle` keeps waiting for the
+  text instead of passing at once.
 
 **Snapshots.** `toMatchScreenSnapshot({ mask?, styles? })` works like this:
 
-1. Wait until the screen is stable: two captures in a row are equal, and no
-   output arrived for 50 ms.
+1. Wait until the screen is stable: no output for 50 ms, counted from the
+   later of the last output and the last input, then two equal captures in a
+   row. A screen still changing at the deadline is an error, not a snapshot.
+   An app that takes longer than 50 ms to react to a key can still show the
+   old screen, so assert on the new content before the snapshot.
 2. Trim trailing spaces and apply masks. A mask is a regex such as
    `/\d+[smh] ago/`, and each match is replaced with `█` of the same width.
 3. Call bun's own `expect(text).toMatchSnapshot()`. Bun accepts a snapshot
@@ -129,11 +152,19 @@ test file (bun test, *.e2e.test.ts)
 We do not use sleeps. The Waiter subscribes to `server.connect({ target })`
 events before it acts. Every `%output` event for the pane marks the screen
 dirty. A dirty screen is captured again, at most once every 16 ms, and the
-predicate is re-checked. A 1 s fallback poll covers the case where an event is
-missed. This is the same strategy libtmux's own `Pane.waitForText` uses, which
+predicate is re-checked. A 250 ms fallback poll covers the case where an event
+is missed. This is the same strategy libtmux's own `Pane.waitForText` uses, which
 re-reads on output events, at most every 50 ms, plus once a second. For a
 plain text wait we can call `waitForText` directly. The general matchers need
 our own loop, because they check regions, styles and counts.
+
+A wait asks whether a condition eventually holds on the current screen. A
+state that lasts less than one capture interval, such as a toast or a
+spinner frame, can come and go between two captures. A queue of `%output`
+events does not fix that by itself: the events are raw bytes, not screens.
+To assert that a state was shown at some point, a planned `toHaveShown`
+matcher (phase 4) would replay the pane's output through a headless terminal
+emulator such as `@xterm/headless`, and check each screen in order.
 
 One gotcha from a probe: `server.watch()` returns a stream that can be
 iterated only once. Each wait needs its own view, so we use `connect()` with
@@ -149,27 +180,57 @@ one `subscribe()` per wait. Attaching that control client did not resize a
   server per worker with one session per test is a later optimization, if
   startup cost turns out to matter. Keep the path short: macOS limits socket
   paths to 104 bytes.
-- **Pinned environment** for deterministic output: `TERM` left to tmux's `default-terminal` (`tmux-256color` where the
-  terminfo exists), `COLORTERM=truecolor`, `LANG=en_US.UTF-8` (character widths depend on it),
-  `TZ=UTC`, `NO_COLOR` unset, and an empty `TMUX_TMPDIR`. tmux options are
-  `extended-keys` (see open questions) and `escape-time 0`. Without
-  `escape-time 0`, a bare `Escape` gets delayed or merged with the next key.
+- **Pinned environment** for deterministic output:
+  - `TERM` is left to tmux's `default-terminal` (`tmux-256color` where the
+    terminfo exists).
+  - `COLORTERM=truecolor`, `LANG` and `LC_ALL` set to `en_US.UTF-8`
+    (character widths depend on them), and `TZ=UTC`.
+  - A private `TMUX_TMPDIR`, so a tmux server the app starts belongs to the
+    test.
+  - Unset unless the suite sets them (`UNSET_BY_DEFAULT`): `NO_COLOR`,
+    `FORCE_COLOR`, and the terminal markers such as `TERM_PROGRAM`,
+    `GHOSTTY_RESOURCES_DIR`, `KITTY_WINDOW_ID` and `WEZTERM_PANE`. opentui-app
+    picks its modal corner glyphs from those markers, so a snapshot recorded
+    in Ghostty would fail anywhere else.
+  - tmux options: `escape-time 0`, `remain-on-exit on` and `window-size
+manual`. Without `escape-time 0`, a bare `Escape` gets delayed or merged
+    with the next key.
+
+  A variable in `env` always wins over `unsetEnv` and the default unset list.
+
+- **Projects** run the same tests in other environments. Each project has a
+  name and can set `env`, `unsetEnv`, `tmuxOptions` and `size`. Each test
+  runs once per project, named `<test> [<project>]`, and bun keeps its
+  snapshots apart by that name. The body gets `project`. Use projects for:
+  - a real time zone (`TZ=America/New_York`), because UTC hides offset and
+    daylight saving bugs;
+  - the kitty keyboard protocol (`extended-keys always`), to see the app work
+    with it on and off;
+  - a terminal's markers (`TERM_PROGRAM=ghostty`) or another size.
 - **The window size is set at creation**, with `newSession({ width, height })`.
   A detached session defaults to 80x24, and a width-aware app has already laid
   itself out at that size by the time we could resize it (the libtmux docs say
   so).
-- **Cleanup** runs in the wrapper's `finally`:
+- **Cleanup** runs in the wrapper after the body:
   1. Write artifacts if the test failed.
-  2. Quit the app gracefully if profiling is on, so the profile gets flushed.
-  3. Call `server.kill()`.
-  4. Remove the socket directory.
+  2. Quit the app gracefully if profiling is on, so the profile gets flushed
+     (planned).
+  3. Call `server.kill()`, then kill each tmux server the app started and
+     wait for its process to exit.
+  4. Remove the temp directory, which holds the sockets and the app's log.
 
-  The tmux server daemonizes, so `bun test --no-orphans` cannot reach it. A
-  crashed run is covered two ways:
-  - A **sweep at startup**: a module imported by the framework kills every
-    `tt-<pid>-*` server whose pid is dead.
-  - The tmux default `exit-empty on`: once the app exits, its session closes
-    and the server exits.
+  bun fails a test at its timeout but does not stop the body. So the body
+  gets its own deadline, a little inside bun's (the test timeout less 10%,
+  between 0.5 s and 3 s). When the body misses it, the wrapper still writes
+  artifacts and cleans up. `TUITEST_KEEP=1` keeps the server and its
+  directory after a failure, on purpose.
+
+  The tmux server daemonizes, so `bun test --no-orphans` cannot reach it.
+  `remain-on-exit on` keeps a dead app's pane, and so its server, alive until
+  the test ends. A crashed run is covered by a **sweep at startup**: the
+  first `launch()` in a process kills every `tt-<pid>-*` server whose pid is
+  dead, with the tmux servers its app started, and removes the directory. It
+  skips directories owned by another user, as in a shared `/tmp` on Linux.
 
   libtmux's `server.spawn(..., { orphanAfterMs })` has a lease that does the
   same thing. We will use it if spawn can take a window size; see the open
@@ -198,15 +259,15 @@ What bun gives us (verified on 1.4.4):
 
 What it does not give us, and how we cover each gap:
 
-| Missing in bun test                                                                                                       | Workaround                                                                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Fixtures (`test.extend`, `test.use`): `test.extend` is `undefined`                                                        | `defineTui(opts)` returns a `test` that wraps bun's `test`, builds `{ term, app, server, perf }`, and tears it all down. It also exposes `.only`, `.skip`, `.todo`, `.concurrent`, `.each`.              |
-| Test info: hooks don't know the test name or whether it passed; `expect.getState` is absent; `afterEach` gets only `done` | The wrapper knows the name and catches the error itself. It uses that to write artifacts and then rethrows. It counts attempts under `--retry` itself.                                                   |
-| Custom reporter API: only console, dots and junit exist                                                                   | Artifacts are written to `test-results/<file>/<test>/`. The failure message includes the last screen and the artifact path. A later `tui-test report` command builds HTML from junit plus the artifacts. |
-| Auto-waiting assertions, a default timeout for `expect`                                                                   | Our matchers. The default is 5 s and can be set in `defineTui`.                                                                                                                                          |
-| A per-test timeout big enough for e2e (bun's default is 5 s)                                                              | The wrapper defaults to 30 s per test, set through bun's `{ timeout }`.                                                                                                                                  |
-| `expect.soft`                                                                                                             | Not planned. `expect.soft` can't be added, and our own soft mode would need its own failure reporting.                                                                                                   |
-| Benchmarks (`bench()`)                                                                                                    | A `perfTest` helper (see Perf).                                                                                                                                                                          |
+| Missing in bun test                                                                                                       | Workaround                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fixtures (`test.extend`, `test.use`): `test.extend` is `undefined`                                                        | `defineTui(opts)` returns a `test` that wraps bun's `test`, builds `{ term, app, server, project }`, and tears it all down. It also exposes `.only`, `.skip`, `.todo`, `.concurrent`, `.if`, `.skipIf` (`.each` and `perf` are planned). |
+| Test info: hooks don't know the test name or whether it passed; `expect.getState` is absent; `afterEach` gets only `done` | The wrapper knows the name and catches the error itself. It uses that to write artifacts and then rethrows. It counts attempts under `--retry` itself.                                                                                   |
+| Custom reporter API: only console, dots and junit exist                                                                   | Artifacts are written to `test-results/<file>/<test>/`. The failure message includes the last screen and the artifact path. A later `tui-test report` command builds HTML from junit plus the artifacts.                                 |
+| Auto-waiting assertions, a default timeout for `expect`                                                                   | Our matchers, with `{ within }`. The default is 5 s and can be set in `defineTui`.                                                                                                                                                       |
+| A per-test timeout big enough for e2e (bun's default is 5 s)                                                              | The wrapper defaults to 30 s per test, set through bun's `{ timeout }`.                                                                                                                                                                  |
+| `expect.soft`                                                                                                             | Not planned. `expect.soft` can't be added, and our own soft mode would need its own failure reporting.                                                                                                                                   |
+| Benchmarks (`bench()`)                                                                                                    | A `perfTest` helper (see Perf).                                                                                                                                                                                                          |
 
 Matcher types come from `declare module "bun:test" { interface Matchers<T> { ... } }`.
 Async matchers must be awaited. That makes `await expect(...)` mandatory, the
@@ -348,7 +409,7 @@ only with instrumentation in the app.
 
 - **Where it helps:** spans that cross process boundaries. A test action
   starts a span. The app turns it into a key handler span, then a GitHub
-  fetch, then a render. In aug's case the trace continues into the agents and
+  fetch, then a render. In Riker's case the trace continues into the agents and
   tmux windows it drives. Jaeger or Tempo then shows the whole chain, and
   production and tests share one vocabulary.
 - **Why it doesn't fit the core:**
@@ -368,7 +429,7 @@ only with instrumentation in the app.
   4. A tiny OTLP/HTTP receiver (`Bun.serve`) in the test process collects the
      spans. A test can assert on them, or export them for viewing.
 
-## Testing OpenTUI apps (example, ghdash, aug)
+## Testing OpenTUI apps (example, ghdash, Riker)
 
 - **Launching.**
   - `opentuiApp({ cwd, entry })` expands to
@@ -381,16 +442,18 @@ only with instrumentation in the app.
 - **Deterministic data** comes from the fixture modes the apps already have:
   - ghdash: `GHDASH_FIXTURE=default`, which never calls GitHub. Tivo mode
     needs a scratch git repo fixture.
-  - aug: `AUG_FIXTURE=demo` with `AUG_HOME=<tmpdir>`, and `fake-claude` for
-    agents.
+  - Riker: `RIKER_FIXTURE=demo` with `RIKER_HOME=<tmpdir>`, and
+    `fake-claude` for agents.
   - Clocks: relative times ("3m ago") need either a mask or a time seam in
     the app, such as a `NOW` variable. That is an open question per app.
-- **Nested tmux (aug).** Inside the test pane, `TMUX` points at the test's
-  private server. aug's `TmuxMux`, through `socketFromEnv`, then opens its
+- **Nested tmux (Riker).** Inside the test pane, `TMUX` points at the test's
+  private server. Riker's `TmuxMux`, through `socketFromEnv`, then opens its
   windows there. The test can then assert on them with
-  `server.snapshot().windows.where(...)`. This is a feature: aug's
+  `server.snapshot().windows.where(...)`. This is a feature: Riker's
   orchestration becomes testable end to end. Set `tmuxSocket` in the test's
-  config to make sure aug never reaches the owner's real server.
+  config to make sure Riker never reaches the owner's real server. A tmux
+  server it starts on a named socket lands in the test's private
+  `TMUX_TMPDIR` and is killed with the test.
 - **Styles carry meaning.** Selection and focus are colors, so style-aware
   locators and matchers are phase 2, not optional extras.
 - **Readiness.** Prefer the `ready` mark from `runApp`, which needs probe
@@ -413,8 +476,10 @@ launcher preset. The probe hook (`perf.mark`, the `TUITEST_PERF` writer) goes
 in `@andycmaj/opentui-app` core, guarded by the environment variable. It adds
 no dependencies. `libtmux` is a dependency of tui-test only. E2E files are
 named `*.e2e.test.ts`. The root `bun test` skips them with
-`--path-ignore-patterns`, and `bun run test:e2e` runs them on purpose. CI
-needs a tmux 3.8 binary.
+`--path-ignore-patterns` (bun 1.4 or newer; 1.3 ignores the flag), and
+`bun run test:e2e` runs them on purpose. CI builds tmux 3.8 from source in its
+`e2e` job and caches the build. Publishing to npm is not wired up yet:
+`release.yml` publishes `packages/core` only.
 
 ## Open questions
 
@@ -425,10 +490,10 @@ needs a tmux 3.8 binary.
    - `newSession` controls the size, environment and directory.
    - Can `spawn({ from: pane, placement: "window" })` inherit the session's
      size? If it can, use `spawn`.
-3. **Extended keys.** OpenTUI can use the kitty keyboard protocol. Should
-   tests set tmux `extended-keys always` (and `extended-keys-format csi-u`) so
-   that `Shift+Enter` and `Ctrl+Enter` reach the app? This changes how the
-   app parses input, so it has to match what real users' terminals do.
+3. **Extended keys (decided).** The default leaves tmux's `extended-keys`
+   off, as many terminals are. A project with
+   `tmuxOptions: { "extended-keys": "always" }` runs the same tests with the
+   kitty keyboard protocol, so a suite can show the app working both ways.
 4. **Character widths.** tmux and OpenTUI can disagree on emoji and ambiguous
    widths, and that shows up as snapshot drift. Do we pin `LANG` and avoid
    emoji in fixtures, or snapshot with a width check?
@@ -439,8 +504,8 @@ needs a tmux 3.8 binary.
 7. **Upstream libtmux changes.** We could ask for a bracketed-paste flag on
    `Pane.pasteBuffer`, and for a `waitForText` variant that takes a predicate
    over the whole screen, which would remove our own Waiter loop.
-8. **Where it lives.** This repo (shared with opentui-app) or its own repo? A
-   generic TUI tool may deserve its own.
+8. **Where it lives (decided for now).** This repo, as a workspace package.
+   Revisit if a non-OpenTUI app adopts it.
 9. **Perf in CI.** Shared runners are noisy. Do we fail on a budget, or only
    report the trend?
 
@@ -464,8 +529,14 @@ needs a tmux 3.8 binary.
    - `recording.cast`, `app.log`, and the `KEEP`, `HEADED` and `SLOWMO`
      modes.
    - Style-aware locators and matchers, and `toHaveCursorAt`.
-   - Adopt it in ghdash (fixture mode) and in aug (demo plus fake-claude,
-     with nested-tmux assertions). Retire aug's ad-hoc `until()` loops.
+   - Projects (environment variations), and check-once matchers on a
+     `Screen`. Done.
+   - A CI job that builds tmux 3.8 and runs `test:e2e`. Done.
+   - Adopt it in ghdash (fixture mode) and in Riker (demo plus fake-claude,
+     with nested-tmux assertions; RIKER-0104). Retire Riker's ad-hoc
+     `until()` loops.
+   - Publish `@andycmaj/tui-test` to npm from `release.yml`, so other repos
+     can install it (follow-up task).
 3. **Perf.**
    - Black-box timers and `perfTest` with baselines.
    - The profiling flags, and automatic profiling of a test that breaks its
@@ -478,3 +549,5 @@ needs a tmux 3.8 binary.
    - The OpenTelemetry adapter (`TRACEPARENT` and an in-process OTLP
      receiver).
    - Mouse input.
+   - `toHaveShown`: replay the pane's output through a headless terminal
+     emulator, to assert on states shorter than a capture interval.

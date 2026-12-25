@@ -28,28 +28,44 @@ test("j moves the cursor", async ({ term }) => {
 ## API
 
 `defineTui(options)` returns a `test` (with `.only`, `.skip`, `.todo`,
-`.concurrent`, `.if`, `.skipIf`) whose body receives `{ term, app, server }`.
-The default per-test timeout is 30s; assertions default to 5s (`timeout`).
+`.concurrent`, `.if`, `.skipIf`) whose body receives
+`{ term, app, server, project }`. The default per-test timeout is 30s
+(`testTimeout`). Assertions keep re-checking for 5s (`within`). The body must
+finish a little before the test timeout, so a hung step still leaves
+artifacts.
 
 - Apps: `opentuiApp({ cwd, entry?, env?, unsetEnv?, bunArgs? })`, `commandApp(argv | line, { cwd?, env?, unsetEnv? })`.
-  The app inherits the test process's environment; `unsetEnv` removes
-  variables that would point it at real data. It also gets a private
-  `TMUX_TMPDIR`, so a tmux server it starts (even `tmux -L name`) belongs to
-  the test and is killed with it.
-- Input: `term.press("Control+c" | "ArrowDown" | "j", { times? })`,
-  `term.type(text, { delayMs? })`, `term.paste(text)` (bracketed),
+  The app inherits the test process's environment, less `NO_COLOR`,
+  `FORCE_COLOR` and terminal markers such as `TERM_PROGRAM` and
+  `GHOSTTY_RESOURCES_DIR` (`UNSET_BY_DEFAULT`). `unsetEnv` removes more, such
+  as variables that would point it at real data. A variable set in `env`
+  always wins. The app also gets a private `TMUX_TMPDIR`, so a tmux server it
+  starts (even `tmux -L name`) belongs to the test and is killed with it.
+- Projects: `projects: [{ name, env?, unsetEnv?, tmuxOptions?, size? }]` runs
+  each test once per project, named `<test> [<project>]`, with snapshots
+  kept per project. Use it for a real time zone
+  (`env: { TZ: "America/New_York" }`) or the kitty keyboard protocol
+  (`tmuxOptions: { "extended-keys": "always" }`).
+- Input: `term.press("Control+c" | "ArrowDown" | "j", { times? })` (Shift
+  works on letters only: press `"!"`, not `"Shift+1"`),
+  `term.type(text, { delayMs? })`, `term.paste(text)` (bracketed, any size),
   `term.resize({ cols, rows })`, `term.exited()`.
 - Locators (lazy, re-run on every capture): `term.getByText(string | RegExp)`,
   `term.getByStyle({ fg?, bg?, bold?, inverse?, ... })` (runs of adjacent
   cells in that style; colors are `"#rrggbb"`, a palette index, or `"default"`),
   `term.row(n)` (negative from the bottom), `term.region({ top, left, width, height })`,
   chained (`term.region({ left: 44 }).getByText("x")`), `.nth()`, `.first()`, `.last()`.
-- Matchers (all auto-wait; `.not` waits for the opposite; always `await`):
+- Matchers on `term` or its locators wait up to `within`; `.not` waits for
+  the opposite. On a `Screen` (`await term.screen()`) or its locators they
+  check once. A check with nothing to judge (no match, blank cells) fails
+  both ways. Always `await`:
   `toContainText`, `toHaveText`, `toBeVisible`, `toHaveCount`,
   `toHaveStyle(spec)` (every cell of every match), `toHaveCursorAt({ row, col, visible? })`
   (on `term`), `toMatchScreenSnapshot({ mask?, name?, styles? })` (waits for a
   stable screen, then uses bun's snapshot store, so `-u` works; `styles: true`
-  adds each row's styled runs, so a lost highlight fails too).
+  adds each row's styled runs, so a lost highlight fails too). Quiet counts
+  from the last input too, but an app slower than 50ms to react can still
+  show the old screen: assert on the new content first.
 - Reading directly: `term.screen()` (text and styles from one capture),
   `term.cursor()`, `term.waitFor(screen => value | undefined)`.
 

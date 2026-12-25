@@ -44,10 +44,19 @@ const MAX_SCREENS = 500;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
 export class Trace {
+  // The size the app started at, for the recording's header.
+  constructor(
+    readonly initialSize: { cols: number; rows: number } = {
+      cols: 80,
+      rows: 24,
+    },
+  ) {}
+
   readonly startedAt = performance.now();
   readonly startedAtEpoch = Date.now();
   readonly events: TraceEvent[] = [];
-  private readonly output: [number, string][] = [];
+  // asciicast events: "o" is output, "r" a resize ("COLSxROWS").
+  private readonly output: [number, "o" | "r", string][] = [];
   private outputBytes = 0;
   private screens = 0;
   private lastScreen: readonly string[] | undefined;
@@ -105,21 +114,30 @@ export class Trace {
   paneOutput(data: string): void {
     if (this.outputBytes >= MAX_OUTPUT_BYTES) return;
     this.outputBytes += data.length;
-    this.output.push([(performance.now() - this.startedAt) / 1000, data]);
+    this.output.push([(performance.now() - this.startedAt) / 1000, "o", data]);
   }
 
-  // asciicast v2: a JSON header line, then one [seconds, "o", data] per write.
+  resize(cols: number, rows: number): void {
+    this.output.push([
+      (performance.now() - this.startedAt) / 1000,
+      "r",
+      `${cols}x${rows}`,
+    ]);
+  }
+
+  // asciicast v2: a JSON header line with the starting size, then one
+  // [seconds, "o", data] per write and [seconds, "r", "COLSxROWS"] per resize.
   // `asciinema play recording.cast` replays it.
-  asciicast(cols: number, rows: number): string {
+  asciicast(): string {
     const header = JSON.stringify({
       version: 2,
-      width: cols,
-      height: rows,
+      width: this.initialSize.cols,
+      height: this.initialSize.rows,
       timestamp: Math.floor(this.startedAtEpoch / 1000),
       env: { TERM: "tmux-256color" },
     });
-    const lines = this.output.map(([t, data]) =>
-      JSON.stringify([Math.round(t * 1e6) / 1e6, "o", data]),
+    const lines = this.output.map(([t, code, data]) =>
+      JSON.stringify([Math.round(t * 1e6) / 1e6, code, data]),
     );
     return [header, ...lines].join("\n") + "\n";
   }

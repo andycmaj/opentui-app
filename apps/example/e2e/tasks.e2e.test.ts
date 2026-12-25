@@ -69,8 +69,9 @@ test("the palette filters commands and runs one", async ({ term }) => {
   await term.press("Tab");
   await expect(term.getByText("Cycle theme (current: default)")).toBeVisible();
 
+  await expect(term.getByText("Open: ").first()).toBeVisible();
   await term.type("cycle");
-  await expect(term.getByText(/^\s+Open: /)).toHaveCount(0);
+  await expect(term.getByText("Open: ")).toHaveCount(0);
   await term.press("Enter");
   await expect(term.getByText("Commands")).not.toBeVisible();
 

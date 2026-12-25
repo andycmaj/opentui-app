@@ -67,9 +67,13 @@ function extendedColor(
 
 export function applySgr(style: Style, raw: string): Style {
   // "38:2::r:g:b" carries an empty colorspace slot; drop it so both spellings
-  // read the same.
+  // read the same. "4:n" is an underline style (tmux writes curly as 4:3), not
+  // two codes: 4:0 turns underline off, any other style turns it on.
   const params = (raw === "" ? "0" : raw)
     .replace(/(^|;)(38|48|58):2::/g, "$1$2:2:")
+    .replace(/(^|;)4:(\d+)(?=;|$)/g, (_, lead: string, n: string) =>
+      n === "0" ? `${lead}24` : `${lead}4`,
+    )
     .split(/[;:]/)
     .map((p) => (p === "" ? 0 : Number(p)));
   let next: { -readonly [K in keyof Style]: Style[K] } = { ...style };
