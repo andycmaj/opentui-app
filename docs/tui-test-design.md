@@ -61,16 +61,16 @@ test("paste into the palette", async ({ term }) => {
 
 `term` (one per test) has these actions:
 
-| Call | Does | libtmux under it |
-|---|---|---|
-| `press("Control+c" \| "j" \| "Shift+Tab")` | one key or chord, Playwright key names mapped to tmux names (`C-c`, `BTab`, `Escape`, `Up`) | `pane.sendKeys(k, { enter: false })` |
-| `type("text", { delayMs? })` | literal text, optional per-key delay | `sendKeys(t, { literal: true, enter: false })` |
-| `paste("text")` | bracketed paste | `server.setBuffer` + `pane.cmd("paste-buffer", "-p", ...)`. `Pane.pasteBuffer` does not pass `-p`, so we call `cmd` directly |
-| `resize({ cols, rows })` | resize the window; the app gets SIGWINCH | `window.resize({ width, height })`, verified detached |
-| `mouse.click(x, y)` (phase 4) | writes SGR mouse bytes literally | `sendKeys("\x1b[<0;x;yM", { literal: true })` |
-| `screen()` | immutable `Screen` now | `pane.capture()`, plus `capture({ escapeSequences: true })` for styles and `#{cursor_x},#{cursor_y}` |
-| `waitForIdle({ quietMs })` | no output for `quietMs` | control-mode `%output` events |
-| `app.exited()` | exit code | `pane.waitForExit` (tmux 3.8) |
+| Call                                       | Does                                                                                        | libtmux under it                                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `press("Control+c" \| "j" \| "Shift+Tab")` | one key or chord, Playwright key names mapped to tmux names (`C-c`, `BTab`, `Escape`, `Up`) | `pane.sendKeys(k, { enter: false })`                                                                                         |
+| `type("text", { delayMs? })`               | literal text, optional per-key delay                                                        | `sendKeys(t, { literal: true, enter: false })`                                                                               |
+| `paste("text")`                            | bracketed paste                                                                             | `server.setBuffer` + `pane.cmd("paste-buffer", "-p", ...)`. `Pane.pasteBuffer` does not pass `-p`, so we call `cmd` directly |
+| `resize({ cols, rows })`                   | resize the window; the app gets SIGWINCH                                                    | `window.resize({ width, height })`, verified detached                                                                        |
+| `mouse.click(x, y)` (phase 4)              | writes SGR mouse bytes literally                                                            | `sendKeys("\x1b[<0;x;yM", { literal: true })`                                                                                |
+| `screen()`                                 | immutable `Screen` now                                                                      | `pane.capture()`, plus `capture({ escapeSequences: true })` for styles and `#{cursor_x},#{cursor_y}`                         |
+| `waitForIdle({ quietMs })`                 | no output for `quietMs`                                                                     | control-mode `%output` events                                                                                                |
+| `app.exited()`                             | exit code                                                                                   | `pane.waitForExit` (tmux 3.8)                                                                                                |
 
 **Locators** are lazy, the way Playwright's are. A locator stores a query and
 runs it again on every fresh capture:
@@ -174,6 +174,7 @@ one `subscribe()` per wait. Attaching that control client did not resize a
   libtmux's `server.spawn(..., { orphanAfterMs })` has a lease that does the
   same thing. We will use it if spawn can take a window size; see the open
   questions.
+
 - **Parallelism**:
   - `bun test --parallel=N` runs test files in N worker processes (bun 1.4,
     implies `--isolate`).
@@ -197,15 +198,15 @@ What bun gives us (verified on 1.4.4):
 
 What it does not give us, and how we cover each gap:
 
-| Missing in bun test | Workaround |
-|---|---|
-| Fixtures (`test.extend`, `test.use`): `test.extend` is `undefined` | `defineTui(opts)` returns a `test` that wraps bun's `test`, builds `{ term, app, server, perf }`, and tears it all down. It also exposes `.only`, `.skip`, `.todo`, `.concurrent`, `.each`. |
-| Test info: hooks don't know the test name or whether it passed; `expect.getState` is absent; `afterEach` gets only `done` | The wrapper knows the name and catches the error itself. It uses that to write artifacts and then rethrows. It counts attempts under `--retry` itself. |
-| Custom reporter API: only console, dots and junit exist | Artifacts are written to `test-results/<file>/<test>/`. The failure message includes the last screen and the artifact path. A later `tui-test report` command builds HTML from junit plus the artifacts. |
-| Auto-waiting assertions, a default timeout for `expect` | Our matchers. The default is 5 s and can be set in `defineTui`. |
-| A per-test timeout big enough for e2e (bun's default is 5 s) | The wrapper defaults to 30 s per test, set through bun's `{ timeout }`. |
-| `expect.soft` | Not planned. `expect.soft` can't be added, and our own soft mode would need its own failure reporting. |
-| Benchmarks (`bench()`) | A `perfTest` helper (see Perf). |
+| Missing in bun test                                                                                                       | Workaround                                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fixtures (`test.extend`, `test.use`): `test.extend` is `undefined`                                                        | `defineTui(opts)` returns a `test` that wraps bun's `test`, builds `{ term, app, server, perf }`, and tears it all down. It also exposes `.only`, `.skip`, `.todo`, `.concurrent`, `.each`.              |
+| Test info: hooks don't know the test name or whether it passed; `expect.getState` is absent; `afterEach` gets only `done` | The wrapper knows the name and catches the error itself. It uses that to write artifacts and then rethrows. It counts attempts under `--retry` itself.                                                   |
+| Custom reporter API: only console, dots and junit exist                                                                   | Artifacts are written to `test-results/<file>/<test>/`. The failure message includes the last screen and the artifact path. A later `tui-test report` command builds HTML from junit plus the artifacts. |
+| Auto-waiting assertions, a default timeout for `expect`                                                                   | Our matchers. The default is 5 s and can be set in `defineTui`.                                                                                                                                          |
+| A per-test timeout big enough for e2e (bun's default is 5 s)                                                              | The wrapper defaults to 30 s per test, set through bun's `{ timeout }`.                                                                                                                                  |
+| `expect.soft`                                                                                                             | Not planned. `expect.soft` can't be added, and our own soft mode would need its own failure reporting.                                                                                                   |
+| Benchmarks (`bench()`)                                                                                                    | A `perfTest` helper (see Perf).                                                                                                                                                                          |
 
 Matcher types come from `declare module "bun:test" { interface Matchers<T> { ... } }`.
 Async matchers must be awaited. That makes `await expect(...)` mandatory, the

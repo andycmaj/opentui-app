@@ -46,9 +46,9 @@ test("the selection is a highlight, not just the ▸ marker", async ({
 test("the palette input takes the cursor", async ({ term }) => {
   await expect(term).toContainText("Tasks");
   await term.press(":");
-  await expect(term).toHaveCursorAt({ row: 5, col: 4, visible: true });
+  await expect(term).toHaveCursorAt({ row: 6, col: 5, visible: true });
   await term.type("cyc");
-  await expect(term).toHaveCursorAt({ row: 5, col: 7 });
+  await expect(term).toHaveCursorAt({ row: 6, col: 8 });
 });
 
 test("? opens keyboard help and Escape closes it", async ({ term }) => {
@@ -64,6 +64,9 @@ test("? opens keyboard help and Escape closes it", async ({ term }) => {
 test("the palette filters commands and runs one", async ({ term }) => {
   await expect(term).toContainText("Tasks");
   await term.press(":");
+  // The palette opens on the focused pane's commands; Tab shows all of them.
+  await expect(term.getByText("Open: Wire up the keymap")).toBeVisible();
+  await term.press("Tab");
   await expect(term.getByText("Cycle theme (current: default)")).toBeVisible();
 
   await term.type("cycle");
@@ -72,6 +75,7 @@ test("the palette filters commands and runs one", async ({ term }) => {
   await expect(term.getByText("Commands")).not.toBeVisible();
 
   // THEME_NAMES order: default -> terminal -> mono -> tokyo-night.
+  // It reopens in the mode it was left in.
   await term.press(":");
   await expect(term.getByText("Cycle theme (current: terminal)")).toBeVisible();
 });

@@ -65,25 +65,56 @@ function commandLine(command: string | readonly string[]): string {
 // Those servers are killed with the test's own.
 const NESTED_TMUX_DIR = "t";
 
-export function killNestedServers(dir: string): void {
+function nestedSockets(dir: string): string[] {
   const root = join(dir, NESTED_TMUX_DIR);
   let uidDirs: string[];
   try {
     uidDirs = readdirSync(root).filter((d) => d.startsWith("tmux-"));
   } catch {
-    return;
+    return [];
   }
-  for (const uidDir of uidDirs) {
-    let sockets: string[] = [];
+  return uidDirs.flatMap((uidDir) => {
     try {
-      sockets = readdirSync(join(root, uidDir));
+      return readdirSync(join(root, uidDir)).map((s) => join(root, uidDir, s));
     } catch {
-      continue;
+      return [];
     }
-    for (const socket of sockets) {
-      spawnSync("tmux", ["-S", join(root, uidDir, socket), "kill-server"], {
-        stdio: "ignore",
-      });
+  });
+}
+
+// Asks each nested server to exit and returns the pids that were running.
+function stopNestedServers(dir: string): number[] {
+  const pids: number[] = [];
+  for (const socket of nestedSockets(dir)) {
+    const shown = spawnSync(
+      "tmux",
+      ["-S", socket, "display-message", "-p", "#{pid}"],
+      { encoding: "utf8" },
+    );
+    const pid = Number(shown.stdout?.trim());
+    if (shown.status === 0 && Number.isInteger(pid) && pid > 0) pids.push(pid);
+    spawnSync("tmux", ["-S", socket, "kill-server"], { stdio: "ignore" });
+  }
+  return pids;
+}
+
+const NESTED_EXIT_WAIT_MS = 2_000;
+
+// `kill-server` returns once the server has the command, before its process
+// is gone; under load the process outlives the test by a few milliseconds.
+// Wait for it, and SIGKILL one that does not exit.
+export async function killNestedServers(dir: string): Promise<void> {
+  let pids = stopNestedServers(dir);
+  const deadline = Date.now() + NESTED_EXIT_WAIT_MS;
+  while (pids.length > 0 && Date.now() < deadline) {
+    await Bun.sleep(10);
+    pids = pids.filter(pidAlive);
+  }
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
     }
   }
 }
@@ -127,7 +158,7 @@ export function sweepStaleServers(dir: string = tmpdir()): number {
     spawnSync("tmux", ["-S", join(path, "s"), "kill-server"], {
       stdio: "ignore",
     });
-    killNestedServers(path);
+    stopNestedServers(path);
     rmSync(path, { recursive: true, force: true });
     killed++;
   }
@@ -197,7 +228,7 @@ export class TuiApp implements AsyncDisposable {
       Bun.sleep(CLOSE_WAIT_MS),
     ]);
     await Promise.race([this.pump.catch(() => {}), Bun.sleep(CLOSE_WAIT_MS)]);
-    killNestedServers(this.dir);
+    await killNestedServers(this.dir);
     rmSync(this.dir, { recursive: true, force: true });
   }
 
@@ -291,7 +322,7 @@ export async function launch(options: LaunchOptions): Promise<TuiApp> {
   } catch (error) {
     await server.kill().catch(() => {});
     await live?.close().catch(() => {});
-    killNestedServers(dir);
+    await killNestedServers(dir);
     rmSync(dir, { recursive: true, force: true });
     throw error;
   }
