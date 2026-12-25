@@ -305,27 +305,32 @@ export function defineTui(options: DefineTuiOptions): { test: TuiTest } {
     options: number | { timeout?: number; retry?: number },
   ) => void;
 
-  // One bun test per project.
-  function each(register: Register) {
+  // One bun test per project. `register` is looked up only when a test is
+  // registered: under CI=true, bun errors as soon as `test.only` is read.
+  function each(register: () => Register) {
     return (name: string, body: TuiTestBody, o?: TuiTestOptions): void => {
+      const to = register();
       for (const project of projects) {
         const full = project === undefined ? name : `${name} [${project.name}]`;
-        register(full, run(full, body, project, timeoutOf(o)), opts(o));
+        to(full, run(full, body, project, timeoutOf(o)), opts(o));
       }
     };
   }
 
-  const test: TuiTest = Object.assign(each(bunTest), {
-    only: each(bunTest.only),
-    skip: each(bunTest.skip),
-    todo: (name: string, body?: TuiTestBody, o?: TuiTestOptions) =>
-      body === undefined
-        ? bunTest.todo(name, () => {})
-        : each(bunTest.todo)(name, body, o),
-    concurrent: each(bunTest.concurrent),
-    if: (condition: boolean) => each(bunTest.if(condition)),
-    skipIf: (condition: boolean) => each(bunTest.skipIf(condition)),
-  });
+  const test: TuiTest = Object.assign(
+    each(() => bunTest),
+    {
+      only: each(() => bunTest.only),
+      skip: each(() => bunTest.skip),
+      todo: (name: string, body?: TuiTestBody, o?: TuiTestOptions) =>
+        body === undefined
+          ? bunTest.todo(name, () => {})
+          : each(() => bunTest.todo)(name, body, o),
+      concurrent: each(() => bunTest.concurrent),
+      if: (condition: boolean) => each(() => bunTest.if(condition)),
+      skipIf: (condition: boolean) => each(() => bunTest.skipIf(condition)),
+    },
+  );
 
   return { test };
 }
