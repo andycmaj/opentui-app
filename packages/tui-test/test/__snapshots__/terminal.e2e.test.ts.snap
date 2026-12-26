@@ -1,0 +1,29 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`snapshots a stable, masked screen 1`] = `
+"built ████ ago
+┌──┐
+└──┘
+"
+`;
+
+exports[`styles and cursor a snapshot can include the style layer 1`] = `
+"ERR ok
+ sel
+peach
+--- styles ---
+0: 0-2 fg=1 bold
+1: 0-4 inverse
+2: 0-4 fg=#fab283"
+`;
+
+exports[`input a snapshot right after input shows the input's effect 1`] = `
+"now
+got:now
+
+
+
+
+
+"
+`;
