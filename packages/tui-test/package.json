@@ -1,6 +1,6 @@
 {
   "name": "@andycmaj/tui-test",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.0",
   "description": "Playwright-style end-to-end tests for terminal UIs, on tmux (libtmux) and bun test",
   "repository": {
     "type": "git",
