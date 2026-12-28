@@ -75,7 +75,8 @@ A failing test writes `test-results/<file>/<test>/`:
 
 - `screen.txt`: the last screen with row and column rulers.
 - `screen.ansi`: the same with colors; `cat` it.
-- `recording.cast`: the whole run; `asciinema play recording.cast`.
+- `recording.cast`: the whole run, with the keys the test sent in a caption
+  row below the app's screen. See "Replaying a recording".
 - `trace.json`: actions, assertions, every distinct screen, every tmux call.
 - `app.log`: the app's stderr. `error.txt`: the failure.
 
@@ -87,3 +88,20 @@ attach command; keys typed there reach the app),
 `TUITEST_TRACE=on|off|retain-on-failure`,
 `TUITEST_KEEP=1` (leave the tmux server up after a failure and print the
 `tmux -S … attach` line), `TUITEST_SLOWMO=<ms>` (pause after each action).
+
+### Replaying a recording
+
+Run `asciinema play recording.cast` in a terminal with at least one row more
+than the test's screen. The last row shows each `press`, `type` and `paste`
+when the test sent it. The newest one is highlighted. Text longer than 40
+characters is cut.
+
+Each input is also a marker. To stop at every input, run
+`asciinema play --pause-on-markers recording.cast` and press Space to go on.
+To make a GIF, run `agg recording.cast recording.gif`.
+
+A test sends keys faster than a person can read them. To record a slower run
+of a test that passes, set `TUITEST_TRACE=on TUITEST_SLOWMO=600`.
+
+If you stop the replay before its end, run `reset`. The recording limits
+scrolling to the app's rows until it ends.

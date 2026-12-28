@@ -285,7 +285,17 @@ these files to `test-results/<file-slug>/<test-slug>[-retryN]/`:
 - `recording.cast`: an asciicast v2 file built from timestamped `%output`
   events, from launch to failure. Play it with `asciinema play`. OpenTUI
   apps run in the alternate screen, which has no scrollback, so this
-  recording is the pane's history.
+  recording is the pane's history. The recording is one row taller than the
+  app's screen. That last row shows each `press`, `type` and `paste` at the
+  time of the action, and cuts long text. Each input is also an `"m"` (marker)
+  event, so `asciinema play --pause-on-markers` stops there. The row is
+  necessary because `asciinema play` 3.2 and `agg` 1.9 draw neither `"i"`
+  (input) nor `"m"` events. The app's bytes stay unchanged and in order. The
+  recorder adds its own `"o"` events between them, and waits if the app is in
+  the middle of an escape sequence. A scroll region keeps the app's scrolling
+  out of the caption row. One limit remains: the caption uses the terminal's
+  saved cursor (`ESC 7`). If an app saves its cursor, gets a key, and then
+  restores the cursor, the replay puts the cursor in the wrong place.
 - `trace.json`: every action with its time, arguments, duration, screen after
   the action, and the last screens a matcher saw while retrying. It also has
   each tmux invocation from libtmux `onInvocation` (commands, `durationMs`,

@@ -3,6 +3,7 @@
 // invocation, and the raw pane output as an asciicast.
 
 import type { TmuxInvocationReport } from "libtmux";
+import { type CastOutput, type CastResize, toAsciicast } from "./cast";
 
 export type TraceEvent =
   | {
@@ -55,8 +56,7 @@ export class Trace {
   readonly startedAt = performance.now();
   readonly startedAtEpoch = Date.now();
   readonly events: TraceEvent[] = [];
-  // asciicast events: "o" is output, "r" a resize ("COLSxROWS").
-  private readonly output: [number, "o" | "r", string][] = [];
+  private readonly output: (CastOutput | CastResize)[] = [];
   private outputBytes = 0;
   private screens = 0;
   private lastScreen: readonly string[] | undefined;
@@ -121,25 +121,19 @@ export class Trace {
     this.output.push([
       (performance.now() - this.startedAt) / 1000,
       "r",
-      `${cols}x${rows}`,
+      { cols, rows },
     ]);
   }
 
-  // asciicast v2: a JSON header line with the starting size, then one
-  // [seconds, "o", data] per write and [seconds, "r", "COLSxROWS"] per resize.
+  // asciicast v2, with the test's inputs in a row below the app's screen.
   // `asciinema play recording.cast` replays it.
   asciicast(): string {
-    const header = JSON.stringify({
-      version: 2,
-      width: this.initialSize.cols,
-      height: this.initialSize.rows,
-      timestamp: Math.floor(this.startedAtEpoch / 1000),
-      env: { TERM: "tmux-256color" },
+    return toAsciicast({
+      size: this.initialSize,
+      startedAtEpoch: this.startedAtEpoch,
+      output: this.output,
+      events: this.events,
     });
-    const lines = this.output.map(([t, code, data]) =>
-      JSON.stringify([Math.round(t * 1e6) / 1e6, code, data]),
-    );
-    return [header, ...lines].join("\n") + "\n";
   }
 }
 

@@ -357,7 +357,8 @@ describe("failure artifacts", () => {
       expect(JSON.parse(cast[0] ?? "{}")).toMatchObject({
         version: 2,
         width: 40,
-        height: 6,
+        // The app's 6 rows and the caption row.
+        height: 7,
       });
       const trace: unknown = JSON.parse(
         readFileSync(join(dir, "trace.json"), "utf8"),
@@ -390,11 +391,11 @@ describe("failure artifacts", () => {
         .trim()
         .split("\n")
         .map((line): unknown => JSON.parse(line));
-      expect(hungCast[0]).toMatchObject({ width: 40, height: 6 });
+      expect(hungCast[0]).toMatchObject({ width: 40, height: 7 });
       expect(hungCast.slice(1)).toContainEqual([
         expect.any(Number),
         "r",
-        "30x4",
+        "30x5",
       ]);
     } finally {
       rmSync(out, { recursive: true, force: true });
