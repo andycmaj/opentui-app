@@ -1,7 +1,8 @@
 # Agent notes for @andycmaj/opentui-app
 
-A Bun workspace monorepo: `packages/core` (the `@andycmaj/opentui-app` library) and
-`apps/example` (a demo consuming it). The library was extracted from three
+A Bun workspace monorepo: `packages/core` (the `@andycmaj/opentui-app` library),
+`packages/tui-test` (`@andycmaj/tui-test`, end-to-end tests for TUIs on tmux) and
+`apps/example` (a demo consuming core). The library was extracted from three
 sibling TUIs (`~/dev/tilt-tui-root`, `~/dev/dotsync`, `ghdash-tui`, now [its own repo](https://github.com/andycmaj/ghdash-tui)
 consuming the published package); those
 remain the reference for conventions.
@@ -34,10 +35,16 @@ remain the reference for conventions.
 ## Verify
 
 ```sh
-bun run typecheck        # tsc --noEmit on both packages
-bun test                 # pure-logic tests (color, keymap, data)
-bun run dev:example      # drive the TUI; test via `tmux capture-pane`
+bun run typecheck        # tsc --noEmit on every package
+bun run test             # pure-logic tests; skips *.e2e.test.ts
+bun run test:e2e         # real-terminal tests via packages/tui-test (needs tmux >= 3.8)
+bun run dev:example      # drive the TUI by hand
 ```
+
+UI behavior gets an `e2e/*.e2e.test.ts` with `defineTui` from
+`@andycmaj/tui-test` (see `packages/tui-test/README.md`), not ad-hoc
+`tmux capture-pane` loops. A failing e2e test leaves its screen, a recording
+and a trace under `test-results/`.
 
 ## Adding a new app
 
