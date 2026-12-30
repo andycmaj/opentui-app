@@ -488,8 +488,9 @@ no dependencies. `libtmux` is a dependency of tui-test only. E2E files are
 named `*.e2e.test.ts`. The root `bun test` skips them with
 `--path-ignore-patterns` (bun 1.4 or newer; 1.3 ignores the flag), and
 `bun run test:e2e` runs them on purpose. CI builds tmux 3.8 from source in its
-`e2e` job and caches the build. Publishing to npm is not wired up yet:
-`release.yml` publishes `packages/core` only.
+`e2e` job and caches the build. `release.yml` publishes it to npm when you
+run it with `package: tui-test`. Its versions and tags (`tui-test-vX.Y.Z`)
+are separate from core's, and betas go to the `beta` dist-tag.
 
 ## Open questions
 
@@ -546,7 +547,7 @@ named `*.e2e.test.ts`. The root `bun test` skips them with
      with nested-tmux assertions; RIKER-0104). Retire Riker's ad-hoc
      `until()` loops.
    - Publish `@andycmaj/tui-test` to npm from `release.yml`, so other repos
-     can install it (follow-up task).
+     can install it. Done.
 3. **Perf.**
    - Black-box timers and `perfTest` with baselines.
    - The profiling flags, and automatic profiling of a test that breaks its

@@ -5,8 +5,20 @@ app in its own private tmux server (driven through
 [libtmux](https://github.com/libtmux/libtmux-ts)), and assertions wait for the
 screen instead of sleeping. Tests are ordinary `bun test` files.
 
-Design and roadmap: [`docs/tui-test-design.md`](../../docs/tui-test-design.md).
-Needs tmux 3.8 or newer.
+Design and roadmap: [`docs/tui-test-design.md`](https://github.com/andycmaj/opentui-app/blob/main/docs/tui-test-design.md).
+
+## Install
+
+tui-test is in beta. Its releases go to the `beta` dist-tag on npm, so name
+the tag when you install it:
+
+```sh
+bun add -d @andycmaj/tui-test@beta
+```
+
+You also need tmux 3.8 or newer on the `PATH` of the machine that runs the
+tests. The package ships TypeScript source, so run the tests with Bun. Inside
+the opentui-app repo, apps use `"@andycmaj/tui-test": "workspace:*"` instead.
 
 ```ts
 import { expect } from "bun:test";

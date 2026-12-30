@@ -28,6 +28,7 @@ interface GitHubRelease {
 }
 
 const REPO = "andycmaj/opentui-app";
+const FRAMEWORK_TAG = /^v\d/;
 
 export async function fetchReleases(): Promise<Release[]> {
   const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
@@ -50,7 +51,9 @@ export async function fetchReleases(): Promise<Release[]> {
   const releases: GitHubRelease[] = await res.json();
   return Promise.all(
     releases
-      .filter((r) => !r.draft)
+      // Other packages of this repo (tui-test-v*) release here too, but the
+      // changelog is the framework's, tagged plain vX.Y.Z.
+      .filter((r) => !r.draft && FRAMEWORK_TAG.test(r.tag_name))
       .map(async (r) => ({
         tag: r.tag_name,
         name: r.name || r.tag_name,

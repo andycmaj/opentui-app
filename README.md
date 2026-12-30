@@ -219,8 +219,21 @@ Bun caches a `file:` tarball by name, so after repacking the same version,
 
 ## Releasing
 
-Run the **Release** workflow (Actions → Release → Run workflow) on `main`,
-choosing a `patch`/`minor`/`major` bump or an explicit version. It typechecks
-and tests, bumps `packages/core/package.json`, tags `vX.Y.Z`, `bun publish`es
-to npm, and publishes a GitHub release. Requires an `NPM_TOKEN` repo secret
-with publish rights to the `@andycmaj` scope.
+Run the **Release** workflow (Actions → Release → Run workflow) on `main`.
+Choose the package, then a bump or an explicit version. The workflow
+typechecks and tests the repo. Then it bumps that package's `package.json`,
+tags the commit, runs `bun publish`, and publishes a GitHub release. It needs
+an `NPM_TOKEN` repo secret with publish rights to the `@andycmaj` scope.
+
+Each package releases on its own version:
+
+| Package                           | Directory           | Tag               | npm dist-tag                        |
+| --------------------------------- | ------------------- | ----------------- | ----------------------------------- |
+| `@andycmaj/opentui-app` (`core`)  | `packages/core`     | `vX.Y.Z`          | `latest`                            |
+| `@andycmaj/tui-test` (`tui-test`) | `packages/tui-test` | `tui-test-vX.Y.Z` | `beta` while in beta, then `latest` |
+
+The `prerelease` bump moves `0.1.0-beta.0` to `0.1.0-beta.1`. A
+`patch`, `minor` or `major` bump of a prerelease releases the version that it
+leads up to, so `0.1.0-beta.3` plus `patch` gives `0.1.0`. A version with a
+prerelease part, such as `-beta.1`, goes to the npm dist-tag of that name.
+Only core releases rebuild the site and become the "Latest" GitHub release.

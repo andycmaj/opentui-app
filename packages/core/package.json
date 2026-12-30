@@ -34,7 +34,7 @@
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "version:bump": "bun run script/version.ts"
+    "version:bump": "RELEASE_PACKAGE=core bun run ../../script/version.ts"
   },
   "peerDependencies": {
     "@opentui/core": "0.5.12",
