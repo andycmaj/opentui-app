@@ -14,6 +14,7 @@ export interface KeyStroke {
   name: string;
   ctrl?: boolean;
   shift?: boolean;
+  alt?: boolean;
 }
 
 const SPECIAL_NAMES: Record<string, string> = {
@@ -21,12 +22,14 @@ const SPECIAL_NAMES: Record<string, string> = {
   tab: "Tab",
 };
 
-// ^e for ctrl+e, G for shift+g, friendly names for special keys.
+// ^e for ctrl+e, G for shift+g, M-h for alt+h (as tmux and emacs write it),
+// friendly names for special keys.
 export function formatStroke(stroke: KeyStroke): string {
   let display = stroke.name;
   if (stroke.ctrl) display = `^${display}`;
   if (stroke.shift) display = display.toUpperCase();
-  return SPECIAL_NAMES[display] ?? display;
+  display = SPECIAL_NAMES[display] ?? display;
+  return stroke.alt ? `M-${display}` : display;
 }
 
 // Parse a single-stroke binding key ("ctrl+p", "shift+g", "G", "?") for
@@ -42,6 +45,8 @@ export function parseKey(key: string): KeyStroke {
     name: upper ? name.toLowerCase() : name,
     ctrl: mods.has("ctrl") || mods.has("control"),
     shift: upper || mods.has("shift"),
+    // The keymap reads all three as the one meta modifier.
+    alt: mods.has("alt") || mods.has("meta") || mods.has("option"),
   };
 }
 
