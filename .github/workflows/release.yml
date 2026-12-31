@@ -1,11 +1,21 @@
 name: Release
-run-name: "release ${{ inputs.version || inputs.bump }}"
+run-name: "release ${{ inputs.package }} ${{ inputs.version || inputs.bump }}"
 
+# Each package releases on its own version and tags: core as vX.Y.Z,
+# tui-test as tui-test-vX.Y.Z (see script/release-version.ts).
 on:
   workflow_dispatch:
     inputs:
+      package:
+        description: "Package to release"
+        required: true
+        default: core
+        type: choice
+        options:
+          - core
+          - tui-test
       bump:
-        description: "Bump major, minor, or patch"
+        description: "Bump major, minor, patch, or prerelease (0.1.0-beta.0 -> 0.1.0-beta.1)"
         required: false
         default: patch
         type: choice
@@ -13,6 +23,7 @@ on:
           - patch
           - minor
           - major
+          - prerelease
       version:
         description: "Override version (optional, e.g. 1.2.3)"
         required: false
@@ -45,6 +56,9 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      dir: ${{ steps.version.outputs.dir }}
+      npm_tag: ${{ steps.version.outputs.npm_tag }}
+      github_latest: ${{ steps.version.outputs.github_latest }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -60,12 +74,12 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - id: version
-        working-directory: packages/core
         run: bun run script/version.ts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENTUI_APP_BUMP: ${{ inputs.bump }}
-          OPENTUI_APP_VERSION: ${{ inputs.version }}
+          RELEASE_PACKAGE: ${{ inputs.package }}
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_VERSION: ${{ inputs.version }}
 
   publish:
     needs: version
@@ -85,29 +99,36 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      # The package has no README of its own; ship the repo README to npm.
-      - run: cp README.md packages/core/README.md
+      # Core has no README of its own; ship the repo README to npm.
+      - if: inputs.package == 'core'
+        run: cp README.md packages/core/README.md
 
       # Compile to dist/ and point exports at it (see script/build.ts for why
-      # src/ can't be published as-is).
+      # src/ can't be published as-is). tui-test ships its src/ as it is.
       - name: Build
+        if: inputs.package == 'core'
         working-directory: packages/core
         run: bun run script/build.ts --publish
 
+      # A prerelease goes to its own dist-tag (beta), so it never becomes
+      # what a plain `bun add` installs.
       - name: Publish to npm
-        working-directory: packages/core
-        run: bun publish --access public
+        working-directory: ${{ needs.version.outputs.dir }}
+        run: bun publish --access public --tag "${{ needs.version.outputs.npm_tag }}"
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${{ needs.version.outputs.tag }}" --draft=false
+        run: >-
+          gh release edit "${{ needs.version.outputs.tag }}" --draft=false
+          --latest=${{ needs.version.outputs.github_latest }}
 
       # Rebuild the site so its changelog and API reference show this release.
       # A GITHUB_TOKEN push doesn't trigger site.yml, but a dispatch does.
       - name: Rebuild the site
+        if: inputs.package == 'core'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run site.yml --ref main -R "${{ github.repository }}"
