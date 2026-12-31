@@ -18,17 +18,29 @@ describe("parseKey / formatKey", () => {
       name: "p",
       ctrl: true,
       shift: false,
+      alt: false,
     });
     expect(parseKey("shift+g")).toEqual({
       name: "g",
       ctrl: false,
       shift: true,
+      alt: false,
     });
   });
 
   test("prefixes ^ for ctrl and upper-cases for shift", () => {
     expect(formatKey("ctrl+e")).toBe("^e");
     expect(formatKey("shift+g")).toBe("G");
+  });
+
+  test("shows alt, meta and option as M-, beside ctrl and shift", () => {
+    expect(formatKey("alt+h")).toBe("M-h");
+    expect(formatKey("meta+h")).toBe("M-h");
+    expect(formatKey("option+l")).toBe("M-l");
+    expect(formatKey("alt+shift+h")).toBe("M-H");
+    expect(formatKey("ctrl+alt+x")).toBe("M-^x");
+    expect(formatKey("alt+return")).toBe("M-Enter");
+    expect(formatKey("g,alt+h")).toBe("gM-h");
   });
 
   test("renames special keys and keeps punctuation", () => {
